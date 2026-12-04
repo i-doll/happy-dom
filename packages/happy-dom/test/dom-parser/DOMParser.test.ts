@@ -9,6 +9,8 @@ import type Document from '../../src/nodes/document/Document.js';
 import Fetch from '../../src/fetch/Fetch.js';
 import ResourceFetch from '../../src/fetch/ResourceFetch.js';
 import type IOptionalBrowserSettings from '../../src/browser/types/IOptionalBrowserSettings.js';
+import V8 from 'v8';
+import VM from 'vm';
 
 describe('DOMParser', () => {
 	let domParser: DOMParser;
@@ -40,6 +42,34 @@ describe('DOMParser', () => {
 			expect(new HTMLSerializer().serializeToString(newDocument)).toBe(
 				'<html><head></head><body>Test</body></html>'
 			);
+		});
+
+		it('Releases the parsed document without waiting for the current task to end.', async () => {
+			V8.setFlagsFromString('--expose-gc');
+			const gc = VM.runInNewContext('gc');
+			let isCollected = false;
+			const registry = new FinalizationRegistry(() => {
+				isCollected = true;
+			});
+			// Parses in a separate function, so no register in this async function references the document.
+			const parse = (): void => {
+				registry.register(
+					domParser.parseFromString(
+						'<html><head></head><body><select><option>1</option><option selected>2</option></select></body></html>',
+						'text/html'
+					),
+					null
+				);
+			};
+
+			parse();
+
+			// Collects in the same task. A WeakRef created during parsing would keep the document alive until the task ends.
+			gc();
+
+			await new Promise((resolve) => setTimeout(resolve, 10));
+
+			expect(isCollected).toBe(true);
 		});
 
 		it('Adds elements outside of the <html> tag to the <body> tag.', () => {

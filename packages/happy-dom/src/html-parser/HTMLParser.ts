@@ -179,7 +179,18 @@ export default class HTMLParser {
 		this.markupRegExp = new RegExp(MARKUP_REGEXP);
 
 		if (this.rootNode[PropertySymbol.nodeType] === NodeTypeEnum.documentNode) {
-			const { doctype, documentElement, head, body } = <Document>this.rootNode;
+			const { doctype, documentElement } = <Document>this.rootNode;
+			let head: HTMLHeadElement | null = null;
+			let body: HTMLBodyElement | null = null;
+
+			// The "head" and "body" getters cache their result in a WeakRef, which keeps the document alive until the current task ends.
+			for (const element of documentElement?.[PropertySymbol.elementArray] ?? []) {
+				if (!head && element[PropertySymbol.tagName] === 'HEAD') {
+					head = <HTMLHeadElement>element;
+				} else if (!body && element[PropertySymbol.tagName] === 'BODY') {
+					body = <HTMLBodyElement>element;
+				}
+			}
 
 			if (!documentElement || !head || !body) {
 				throw new Error(
