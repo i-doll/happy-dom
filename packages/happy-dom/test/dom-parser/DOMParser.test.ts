@@ -9,6 +9,7 @@ import type Document from '../../src/nodes/document/Document.js';
 import Fetch from '../../src/fetch/Fetch.js';
 import ResourceFetch from '../../src/fetch/ResourceFetch.js';
 import type IOptionalBrowserSettings from '../../src/browser/types/IOptionalBrowserSettings.js';
+import NamespaceURI from '../../src/config/NamespaceURI.js';
 import V8 from 'v8';
 import VM from 'vm';
 
@@ -44,7 +45,7 @@ describe('DOMParser', () => {
 			);
 		});
 
-		it('Releases the parsed document without waiting for the current task to end.', async () => {
+		it('Releases a parsed and queried document without waiting for the current task to end.', async () => {
 			V8.setFlagsFromString('--expose-gc');
 			const gc = VM.runInNewContext('gc');
 			let isCollected = false;
@@ -52,19 +53,22 @@ describe('DOMParser', () => {
 				isCollected = true;
 			});
 			// Parses in a separate function, so no register in this async function references the document.
-			const parse = (): void => {
-				registry.register(
-					domParser.parseFromString(
-						'<html><head></head><body><select><option>1</option><option selected>2</option></select></body></html>',
-						'text/html'
-					),
-					null
+			const parseAndQuery = (): void => {
+				const newDocument = domParser.parseFromString(
+					'<html><head></head><body><div><select><option>1</option><option selected>2</option></select></div></body></html>',
+					'text/html'
 				);
+				newDocument.body.querySelector('select');
+				newDocument.body.querySelectorAll('option');
+				newDocument.body.getElementsByTagName('option').item(0);
+				newDocument.body.getElementsByTagNameNS(NamespaceURI.html, 'option').item(0);
+				newDocument.documentElement.getElementsByTagName('div').item(0);
+				registry.register(newDocument, null);
 			};
 
-			parse();
+			parseAndQuery();
 
-			// Collects in the same task. A WeakRef created during parsing would keep the document alive until the task ends.
+			// Collects in the same task. A cached WeakRef would keep the document alive until the task ends.
 			gc();
 
 			await new Promise((resolve) => setTimeout(resolve, 10));

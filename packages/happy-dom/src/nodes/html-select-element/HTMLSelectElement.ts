@@ -700,7 +700,7 @@ export default class HTMLSelectElement extends HTMLElement {
 	 */
 	public [PropertySymbol.updateSelectedness](selectedOption?: HTMLOptionElement | null): void {
 		const isMultiple = this.hasAttribute('multiple');
-		const options = this.#getOptions(this, []);
+		const options = QuerySelector.querySelectorAll(this, 'option')[PropertySymbol.items];
 		const selected: HTMLOptionElement[] = [];
 
 		if (selectedOption) {
@@ -760,25 +760,6 @@ export default class HTMLSelectElement extends HTMLElement {
 				}
 			}
 		}
-	}
-
-	/**
-	 * Returns the option elements in tree order.
-	 *
-	 * Doesn't use QuerySelector, as its cache is a WeakRef that keeps a parsed document alive until the current task ends.
-	 *
-	 * @param parent Parent element.
-	 * @param options Options.
-	 * @returns Options.
-	 */
-	#getOptions(parent: Element, options: HTMLOptionElement[]): HTMLOptionElement[] {
-		for (const element of parent[PropertySymbol.elementArray]) {
-			if (element[PropertySymbol.tagName] === 'OPTION') {
-				options.push(<HTMLOptionElement>element);
-			}
-			this.#getOptions(element, options);
-		}
-		return options;
 	}
 
 	/**

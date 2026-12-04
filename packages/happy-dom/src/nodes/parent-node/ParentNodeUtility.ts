@@ -132,16 +132,13 @@ export default class ParentNodeUtility {
 			const cachedItems = cache.get(tagName);
 
 			if (cachedItems?.result) {
-				const items = cachedItems.result.deref();
-				if (items) {
-					return <T[]>items;
-				}
+				return <T[]>cachedItems.result;
 			}
 
 			const cachedResult: ICachedResult = { result: null };
 			const items = find(parentNode, cachedResult);
 
-			cachedResult.result = new WeakRef(items);
+			cachedResult.result = items;
 			cache.set(tagName, cachedResult);
 
 			return items;
@@ -200,16 +197,13 @@ export default class ParentNodeUtility {
 			const cachedItems = cache.get(tagName);
 
 			if (cachedItems?.result) {
-				const items = cachedItems.result.deref();
-				if (items) {
-					return items;
-				}
+				return cachedItems.result;
 			}
 
 			const cachedResult: ICachedResult = { result: null };
 			const items = find(parentNode, cachedResult);
 
-			cachedResult.result = new WeakRef(items);
+			cachedResult.result = items;
 			cache.set(tagName, cachedResult);
 
 			return items;
@@ -256,16 +250,13 @@ export default class ParentNodeUtility {
 		const cachedItem = cache.get(tagName);
 
 		if (cachedItem?.result) {
-			const item = cachedItem.result.deref();
-			if (item) {
-				return item;
-			}
+			return cachedItem.result;
 		}
 
 		const cachedResult: ICachedResult = { result: null };
 		const item = find(parentNode, cachedResult);
 
-		cachedResult.result = item ? new WeakRef(item) : { deref: () => null };
+		cachedResult.result = item;
 		cache.set(tagName, cachedResult);
 
 		return item;
@@ -317,16 +308,13 @@ export default class ParentNodeUtility {
 		const cachedItem = cache.get(id);
 
 		if (cachedItem?.result) {
-			const item = cachedItem.result.deref();
-			if (item) {
-				return item;
-			}
+			return cachedItem.result;
 		}
 
 		const cachedResult: ICachedResult = { result: null };
 		const item = find(parentNode, cachedResult);
 
-		cachedResult.result = item ? new WeakRef(item) : { deref: () => null };
+		cachedResult.result = item;
 		cache.set(id, cachedResult);
 
 		return item;
