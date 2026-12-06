@@ -1,6 +1,7 @@
 import * as PropertySymbol from '../PropertySymbol.js';
 import type Element from '../nodes/element/Element.js';
 import type HTMLInputElement from '../nodes/html-input-element/HTMLInputElement.js';
+import type HTMLOptionElement from '../nodes/html-option-element/HTMLOptionElement.js';
 import SelectorCombinatorEnum from './SelectorCombinatorEnum.js';
 import type ISelectorAttribute from './ISelectorAttribute.js';
 import type ISelectorMatch from './ISelectorMatch.js';
@@ -460,9 +461,13 @@ export default class SelectorItem {
 				return isFound ? 10 : -1;
 			}
 			case 'checked':
-				return element[PropertySymbol.tagName] === 'INPUT' && (<HTMLInputElement>element).checked
-					? 10
-					: -1;
+				if (element[PropertySymbol.tagName] === 'INPUT') {
+					return (<HTMLInputElement>element).checked ? 10 : -1;
+				}
+				if (element[PropertySymbol.tagName] === 'OPTION') {
+					return (<HTMLOptionElement>element).selected ? 10 : -1;
+				}
+				return -1;
 			case 'disabled':
 				return 'disabled' in element && HTMLElementUtility.isEffectivelyDisabled(element)
 					? 10
