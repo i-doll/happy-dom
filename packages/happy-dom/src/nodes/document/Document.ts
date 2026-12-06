@@ -1868,27 +1868,41 @@ export default class Document extends Node {
 	 * @returns Element.
 	 */
 	public createElement(qualifiedName: string, options?: { is?: string }): HTMLElement {
-		if (!options && typeof qualifiedName === 'string') {
-			const entry = HTML_TAG_MAP.get(qualifiedName);
-			if (entry) {
-				const window = this[PropertySymbol.window];
-				const registry = window.customElements[PropertySymbol.registry];
-				if (!registry || registry.size === 0) {
-					const elementClass = (<any>window)[entry.className];
-					if (elementClass) {
-						const element = NodeFactory.createNode<HTMLElement>(this, elementClass);
-						element[PropertySymbol.tagName] = entry.upper;
-						element[PropertySymbol.localName] = entry.lower;
-						element[PropertySymbol.namespaceURI] = NamespaceURI.html;
-						return element;
+		const contentType = this[PropertySymbol.contentType];
+
+		if (contentType === 'text/html') {
+			if (!options && typeof qualifiedName === 'string') {
+				const entry = HTML_TAG_MAP.get(qualifiedName);
+				if (entry) {
+					const window = this[PropertySymbol.window];
+					const registry = window.customElements[PropertySymbol.registry];
+					if (!registry || registry.size === 0) {
+						const elementClass = (<any>window)[entry.className];
+						if (elementClass) {
+							const element = NodeFactory.createNode<HTMLElement>(this, elementClass);
+							element[PropertySymbol.tagName] = entry.upper;
+							element[PropertySymbol.localName] = entry.lower;
+							element[PropertySymbol.namespaceURI] = NamespaceURI.html;
+							return element;
+						}
 					}
 				}
 			}
+
+			return <HTMLElement>(
+				this.createElementNS(
+					NamespaceURI.html,
+					StringUtility.asciiLowerCase(String(qualifiedName)),
+					options
+				)
+			);
 		}
+
+		// In XML documents, the case is kept and the namespace is only HTML for XHTML documents.
 		return <HTMLElement>(
 			this.createElementNS(
-				NamespaceURI.html,
-				StringUtility.asciiLowerCase(String(qualifiedName)),
+				contentType === 'application/xhtml+xml' ? NamespaceURI.html : null,
+				String(qualifiedName),
 				options
 			)
 		);
