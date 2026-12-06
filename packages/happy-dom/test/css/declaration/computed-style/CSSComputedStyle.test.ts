@@ -171,5 +171,62 @@ describe('CSSComputedStyle', () => {
 			expect(window.getComputedStyle(rect).fill).toBe('red');
 			expect(window.getComputedStyle(grad).opacity).toBe('0.5');
 		});
+
+		it('Preserves inherited CSS custom properties when an intermediate ancestor is cached first.', () => {
+			document.documentElement.style.setProperty('--theme', 'red');
+			const parent = document.createElement('div');
+			const child = document.createElement('span');
+			child.setAttribute('style', 'color: var(--theme);');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+
+			// Cache parent before computing child's style.
+			expect(window.getComputedStyle(parent).display).toBe('block');
+			expect(window.getComputedStyle(child).color).toBe('red');
+
+			// Also verify shadow-DOM general path after caching a light-DOM ancestor.
+			const host = document.createElement('div');
+			const shadow = host.attachShadow({ mode: 'open' });
+			const shadowSpan = document.createElement('span');
+			shadowSpan.setAttribute('style', 'color: var(--theme);');
+			shadow.appendChild(shadowSpan);
+			parent.appendChild(host);
+
+			expect(window.getComputedStyle(host).display).toBe('block');
+			expect(window.getComputedStyle(shadowSpan).color).toBe('red');
+		});
+
+		it('Unregisters descendant style elements from their original shadow root when a wrapper is moved out.', () => {
+			const host = document.createElement('div');
+			const shadow = host.attachShadow({ mode: 'open' });
+			const wrapper = document.createElement('div');
+			const style = document.createElement('style');
+			style.textContent = 'span { color: red; }';
+			wrapper.appendChild(style);
+			const shadowSpan = document.createElement('span');
+			shadow.appendChild(wrapper);
+			shadow.appendChild(shadowSpan);
+			document.body.appendChild(host);
+
+			expect(window.getComputedStyle(shadowSpan).color).toBe('red');
+
+			// Move the wrapper (ancestor-driven disconnection) out of the shadow root.
+			document.head.appendChild(wrapper);
+
+			expect(window.getComputedStyle(shadowSpan).color).toBe('');
+
+			// Verify SVGStyleElement inside a moved wrapper as well.
+			const svgWrapper = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			const svgStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+			svgStyle.textContent = 'span { color: blue; }';
+			svgWrapper.appendChild(svgStyle);
+			shadow.appendChild(svgWrapper);
+
+			expect(window.getComputedStyle(shadowSpan).color).toBe('blue');
+
+			document.body.appendChild(svgWrapper);
+
+			expect(window.getComputedStyle(shadowSpan).color).toBe('');
+		});
 	});
 });

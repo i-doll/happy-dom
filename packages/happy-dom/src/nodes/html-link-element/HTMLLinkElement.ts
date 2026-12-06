@@ -14,6 +14,7 @@ import PreloadUtility from '../../fetch/preload/PreloadUtility.js';
 import PreloadEntry from '../../fetch/preload/PreloadEntry.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
 import type IResourceFetchResponse from '../../fetch/types/IResourceFetchResponse.js';
+import type Node from '../node/Node.js';
 
 /**
  * HTML Link Element.
@@ -27,6 +28,7 @@ export default class HTMLLinkElement extends HTMLElement {
 	public [PropertySymbol.disableEvaluation] = false;
 	public [PropertySymbol.relList]: DOMTokenList | null = null;
 	#loadedStyleSheetURL: string | null = null;
+	#styleRoot: Node | null = null;
 
 	// Events
 
@@ -243,6 +245,10 @@ export default class HTMLLinkElement extends HTMLElement {
 		super[PropertySymbol.connectedToDocument]();
 
 		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		if (this.#styleRoot && this.#styleRoot !== root) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+		}
+		this.#styleRoot = root || null;
 		if (root) {
 			(root[PropertySymbol.styleElements] ??= new Set()).add(this);
 		}
@@ -275,19 +281,24 @@ export default class HTMLLinkElement extends HTMLElement {
 	/**
 	 * @override
 	 */
-	public override [PropertySymbol.disconnectedFromNode](): void {
-		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
-		root?.[PropertySymbol.styleElements]?.delete(this);
-		super[PropertySymbol.disconnectedFromNode]();
+	public override [PropertySymbol.disconnectedFromDocument](): void {
+		super[PropertySymbol.disconnectedFromDocument]();
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
+		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
 	}
 
 	/**
 	 * @override
 	 */
-	public override [PropertySymbol.disconnectedFromDocument](): void {
-		super[PropertySymbol.disconnectedFromDocument]();
-		this[PropertySymbol.ownerDocument]?.[PropertySymbol.styleElements]?.delete(this);
-		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
+	public override [PropertySymbol.destroy](): void {
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
+		super[PropertySymbol.destroy]();
 	}
 
 	/**

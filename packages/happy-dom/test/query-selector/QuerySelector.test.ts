@@ -2559,5 +2559,16 @@ describe('QuerySelector', () => {
 			expect(document.querySelector('g[data-g="1"] .r')).toBe(rect);
 			expect(document.querySelector('svg[data-svg="1"] rect')).toBe(rect);
 		});
+
+		it('Matches children of nested attribute-matching parents in child-combinator fast paths', () => {
+			document.body.innerHTML =
+				'<div data-x id="a"><div data-x id="b"><span id="c"></span></div></div>';
+			const b = document.getElementById('b');
+			const c = document.getElementById('c');
+
+			expect(Array.from(document.querySelectorAll('[data-x] > span'))).toEqual([c]);
+			expect(Array.from(document.querySelectorAll('[data-x] > div'))).toEqual([b]);
+			expect(Array.from(document.querySelectorAll('[data-x] > *'))).toEqual([b, c]);
+		});
 	});
 });

@@ -388,18 +388,20 @@ export default class CSSComputedStyle {
 				let propertyManager: CSSPropertyManager;
 				if (deepestCachedPm !== null) {
 					const srcProps = deepestCachedPm.properties;
+					const cachedVars = deepestCachedEntry!.cssVariables;
+					const hasCachedVars = cachedVars !== undefined;
+					if (cachedVars) {
+						cssVariables = cachedVars;
+						varsShared = true;
+						hasVariables = true;
+					}
 					if (deepestCachedEntry!.inherited !== undefined) {
 						dstInherited = deepestCachedEntry!.inherited;
 						inheritedShared = true;
-						if (deepestCachedEntry!.cssVariables) {
-							cssVariables = deepestCachedEntry!.cssVariables;
-							varsShared = true;
-							hasVariables = true;
-						}
 					} else {
 						for (const name in srcProps) {
 							const prop = srcProps[name];
-							if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+							if (!hasCachedVars && name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
 								if (cssVariables === null) {
 									cssVariables = {};
 								}
@@ -414,7 +416,9 @@ export default class CSSComputedStyle {
 							}
 						}
 						deepestCachedEntry!.inherited = dstInherited;
-						deepestCachedEntry!.cssVariables = cssVariables;
+						if (!hasCachedVars) {
+							deepestCachedEntry!.cssVariables = cssVariables;
+						}
 						inheritedShared = true;
 						varsShared = true;
 					}
@@ -614,7 +618,7 @@ export default class CSSComputedStyle {
 					const cachedResult = {
 						result: propertyManager,
 						inherited: isLast ? undefined : dstInherited,
-						cssVariables: isLast ? undefined : cssVariables
+						cssVariables
 					};
 					inheritedShared = true;
 					varsShared = true;
@@ -778,10 +782,16 @@ export default class CSSComputedStyle {
 			if (deepestCached.element === this.element) {
 				return deepestCached.propertyManager!;
 			}
+			const cachedVars = (<Element>deepestCached.element)[PropertySymbol.computedStyleCache]
+				?.cssVariables;
+			if (cachedVars) {
+				Object.assign(cssVariables, cachedVars);
+				hasVariables = true;
+			}
 			const srcProps = deepestCached.propertyManager!.properties;
 			for (const name in srcProps) {
 				const prop = srcProps[name];
-				if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+				if (cachedVars === undefined && name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
 					cssVariables[name] = prop.value;
 					hasVariables = true;
 				}
@@ -809,10 +819,16 @@ export default class CSSComputedStyle {
 				if (parentElement.element === this.element) {
 					return parentElement.propertyManager;
 				}
+				const cachedVars = (<Element>parentElement.element)[PropertySymbol.computedStyleCache]
+					?.cssVariables;
+				if (cachedVars) {
+					Object.assign(cssVariables, cachedVars);
+					hasVariables = true;
+				}
 				const srcProps = parentElement.propertyManager.properties;
 				for (const name in srcProps) {
 					const prop = srcProps[name];
-					if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+					if (cachedVars === undefined && name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
 						cssVariables[name] = prop.value;
 						hasVariables = true;
 					}
@@ -990,7 +1006,8 @@ export default class CSSComputedStyle {
 				}
 
 				const cachedResult = {
-					result: propertyManager
+					result: propertyManager,
+					cssVariables: hasVariables ? Object.assign({}, cssVariables) : null
 				};
 				el[PropertySymbol.computedStyleCache] = cachedResult;
 				ownerDocument[PropertySymbol.affectsComputedStyleCache].push(cachedResult);

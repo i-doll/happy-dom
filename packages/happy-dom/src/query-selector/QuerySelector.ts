@@ -1566,6 +1566,45 @@ export default class QuerySelector {
 	}
 
 	/**
+	 * Tests whether an element matches a tag + single exact attribute parent selector.
+	 *
+	 * @param element Element to test.
+	 * @param parentTag Optional uppercased parent tag name.
+	 * @param attrName Lowercased attribute name.
+	 * @param attrVal Expected attribute value, or null for presence-only check.
+	 * @returns True if element matches.
+	 */
+	private static matchesAttrParent(
+		element: Element,
+		parentTag: string | null,
+		attrName: string,
+		attrVal: string | null
+	): boolean {
+		if (parentTag !== null && parentTag !== '*' && !matchesTagName(element, parentTag)) {
+			return false;
+		}
+		const attrs = element[PropertySymbol.attributesMap];
+		if (attrs === null) {
+			return false;
+		}
+		const items = attrs[PropertySymbol.attrItems];
+		if (items === null || items.size === 0) {
+			return false;
+		}
+		const entry = attrs[PropertySymbol.attrHasNamespaced]
+			? attrs.getNamedItem(attrName)
+			: items.get(attrName);
+		if (entry === undefined || entry === null) {
+			return false;
+		}
+		if (attrVal === null) {
+			return true;
+		}
+		const v = typeof entry === 'string' ? entry : entry[PropertySymbol.value];
+		return v === attrVal;
+	}
+
+	/**
 	 *
 	 * @param children
 	 * @param parentTag
@@ -1573,6 +1612,7 @@ export default class QuerySelector {
 	 * @param attrVal
 	 * @param childTag
 	 * @param results
+	 * @param isParentMatched
 	 */
 	private static collectChildCombinatorByAttrParent(
 		children: Element[],
@@ -1580,61 +1620,31 @@ export default class QuerySelector {
 		attrName: string,
 		attrVal: string | null,
 		childTag: string | null,
-		results: Element[]
+		results: Element[],
+		isParentMatched = false
 	): void {
 		for (let i = 0, max = children.length; i < max; i++) {
 			const child = children[i];
+			if (
+				isParentMatched &&
+				(childTag === null || childTag === '*' || matchesTagName(child, childTag))
+			) {
+				results.push(child);
+			}
 			const grandChildren = child[PropertySymbol.elementArray];
 			if (grandChildren.length === 0) {
 				continue;
 			}
-			let parentMatched = false;
-			if (parentTag === null || parentTag === '*' || matchesTagName(child, parentTag)) {
-				const attrs = child[PropertySymbol.attributesMap];
-				if (attrs !== null) {
-					const items = attrs[PropertySymbol.attrItems];
-					if (items !== null && items.size > 0) {
-						const entry = attrs[PropertySymbol.attrHasNamespaced]
-							? attrs.getNamedItem(attrName)
-							: items.get(attrName);
-						if (entry !== undefined && entry !== null) {
-							if (attrVal === null) {
-								parentMatched = true;
-							} else {
-								const v = typeof entry === 'string' ? entry : entry[PropertySymbol.value];
-								parentMatched = v === attrVal;
-							}
-						}
-					}
-				}
-			}
-			if (parentMatched) {
-				for (let j = 0, gMax = grandChildren.length; j < gMax; j++) {
-					const gc = grandChildren[j];
-					if (childTag === null || childTag === '*' || matchesTagName(gc, childTag)) {
-						results.push(gc);
-					}
-					if (gc[PropertySymbol.elementArray].length > 0) {
-						this.collectChildCombinatorByAttrParent(
-							gc[PropertySymbol.elementArray],
-							parentTag,
-							attrName,
-							attrVal,
-							childTag,
-							results
-						);
-					}
-				}
-			} else {
-				this.collectChildCombinatorByAttrParent(
-					grandChildren,
-					parentTag,
-					attrName,
-					attrVal,
-					childTag,
-					results
-				);
-			}
+			const childIsMatchingParent = this.matchesAttrParent(child, parentTag, attrName, attrVal);
+			this.collectChildCombinatorByAttrParent(
+				grandChildren,
+				parentTag,
+				attrName,
+				attrVal,
+				childTag,
+				results,
+				childIsMatchingParent
+			);
 		}
 	}
 
