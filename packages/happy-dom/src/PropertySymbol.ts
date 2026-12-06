@@ -464,3 +464,4 @@ export const computedStyleCache = Symbol('computedStyleCache');
 export const attributesMap = Symbol('attributesMap');
 export const skipStatusValidation = Symbol('skipStatusValidation');
 export const zeroDelayTimeout = Symbol('zeroDelayTimeout');
+export const composedPath = Symbol('composedPath');

@@ -317,6 +317,8 @@ function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 			composedPath = [];
 		}
 		fillComposedPath(event, composedPath);
+		// Event.composedPath() returns this snapshot during the dispatch.
+		event[PropertySymbol.composedPath] = composedPath;
 	}
 
 	try {
@@ -410,6 +412,9 @@ function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 		event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
 		event[PropertySymbol.currentTarget] = null;
 	} finally {
+		if (composedPath) {
+			event[PropertySymbol.composedPath] = null;
+		}
 		if (usingPool) {
 			DISPATCH_PATH_POOL.length = 0;
 			dispatchPathInUse = false;
