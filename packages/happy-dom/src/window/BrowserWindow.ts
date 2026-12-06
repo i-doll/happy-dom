@@ -392,87 +392,9 @@ class Timeout {
 	}
 }
 
-const VM_GLOBAL_PROPERTY_NAMES = [
-	'ArrayBuffer',
-	'Boolean',
-	'DataView',
-	'Date',
-	'Error',
-	'EvalError',
-	'Float32Array',
-	'Float64Array',
-	'GLOBAL',
-	'Infinity',
-	'Int16Array',
-	'Int32Array',
-	'Int8Array',
-	'Intl',
-	'JSON',
-	'Map',
-	'Math',
-	'NaN',
-	'Number',
-	'Promise',
-	'RangeError',
-	'ReferenceError',
-	'RegExp',
-	'Reflect',
-	'Set',
-	'Symbol',
-	'SyntaxError',
-	'String',
-	'TypeError',
-	'URIError',
-	'Uint16Array',
-	'Uint32Array',
-	'Uint8Array',
-	'Uint8ClampedArray',
-	'WeakMap',
-	'WeakSet',
-	'decodeURI',
-	'decodeURIComponent',
-	'encodeURI',
-	'encodeURIComponent',
-	'eval',
-	'escape',
-	'global',
-	'isFinite',
-	'isNaN',
-	'parseFloat',
-	'parseInt',
-	'root',
-	'undefined',
-	'unescape',
-	'Array',
-	'Object',
-	'Function'
-];
-
-const VM_GLOBAL_DESCRIPTORS: PropertyDescriptorMap = {};
-for (let i = 0; i < VM_GLOBAL_PROPERTY_NAMES.length; i++) {
-	const name = VM_GLOBAL_PROPERTY_NAMES[i];
-	VM_GLOBAL_DESCRIPTORS[name] = {
-		configurable: true,
-		enumerable: true,
-		get(this: BrowserWindow) {
-			if (!this || typeof this !== 'object' || this === BrowserWindow.prototype) {
-				return undefined;
-			}
-			this[PropertySymbol.ensureVMContext]();
-			return Object.hasOwn(this, name) ? (<any>this)[name] : (<any>globalThis)[name];
-		},
-		set(this: BrowserWindow, value: unknown) {
-			Object.defineProperty(this, name, {
-				value,
-				writable: true,
-				enumerable: true,
-				configurable: true
-			});
-		}
-	};
-}
-
-let cachedAccessorDescriptors: PropertyDescriptorMap | null = null;
+let cachedOwnDescriptors: PropertyDescriptorMap | null = null;
+let cachedMethodsToBind: Array<[string, Function]> = [];
+let STATIC_WINDOW_GLOBALS: Record<string, unknown> = {};
 
 /**
  * Browser window.
@@ -994,6 +916,8 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 
 		this[PropertySymbol.setupVMContext]();
 
+		this[PropertySymbol.bindMethods]();
+
 		WindowContextClassExtender.extendClasses(this);
 
 		// Document
@@ -1023,8 +947,6 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			loadEvent[PropertySymbol.eventPhase] = EventPhaseEnum.none;
 			loadEvent[PropertySymbol.dispatching] = false;
 		});
-
-		this[PropertySymbol.bindMethods]();
 	}
 
 	/**
@@ -3053,26 +2975,23 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			return;
 		}
 		this.#vmContextInitialized = true;
-		const origProto = Object.getPrototypeOf(this);
-		Object.setPrototypeOf(this, null);
-		try {
-			if (!VM.isContext(this)) {
-				VM.createContext(this);
-			}
-
-			// Sets global properties from the VM to the Window object.
-			// Otherwise "this.Array" will be undefined for example.
-			VMGlobalPropertyScript.runInContext(this);
-		} finally {
-			Object.setPrototypeOf(this, origProto);
+		if (!VM.isContext(this)) {
+			VM.createContext(this);
 		}
+		VMGlobalPropertyScript.runInContext(this);
 	}
 
 	/**
 	 * Setup of VM context.
 	 */
 	protected [PropertySymbol.setupVMContext](): void {
-		// VM global lazy getters are installed once on BrowserWindow.prototype.
+		if (!VM.isContext(this)) {
+			VM.createContext(this);
+			// Sets global properties from the VM to the Window object.
+			// Otherwise "this.Array" will be undefined for example.
+			VMGlobalPropertyScript.runInContext(this);
+		}
+		this.#vmContextInitialized = true;
 	}
 
 	/**
@@ -3172,18 +3091,26 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	}
 
 	/**
-	 * Binds methods to a window as scope.
+	 * Binds methods and installs own window globals/lazy descriptors on the window instance.
 	 */
 	public [PropertySymbol.bindMethods](): void {
-		Object.defineProperties(this, cachedAccessorDescriptors!);
+		Object.assign(this, STATIC_WINDOW_GLOBALS);
+		Object.defineProperties(this, cachedOwnDescriptors!);
+		const methods = cachedMethodsToBind;
+		for (let i = 0, max = methods.length; i < max; i++) {
+			const entry = methods[i];
+			(<any>this)[entry[0]] = entry[1].bind(this);
+		}
 	}
 }
 
-// Install lazy VM global getters, lazy extended class getters, and lazy self-binding method getters once on BrowserWindow.prototype.
+// Prebuild shared descriptor maps and static window globals once so each window
+// gets all own properties (for Object.getOwnPropertyNames / Vitest populateGlobal)
+// with minimal per-window CPU and memory overhead.
 (() => {
-	const proto = BrowserWindow.prototype;
 	const seen = new Set<string>();
-	cachedAccessorDescriptors = {};
+	cachedOwnDescriptors = {};
+	cachedMethodsToBind = [];
 
 	for (const _class of [BrowserWindow, EventTarget]) {
 		const propertyDescriptors = Object.getOwnPropertyDescriptors(_class.prototype);
@@ -3197,12 +3124,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			seen.add(key);
 			const descriptor = propertyDescriptors[key];
 			if (descriptor.get || descriptor.set) {
-				// Skip binding on* event handler getters/setters onto the window instance;
-				// they work directly via BrowserWindow.prototype (and GlobalRegistrator copies prototype accessors).
-				if (key.charCodeAt(0) === 111 && key.charCodeAt(1) === 110) {
-					continue;
-				}
-				cachedAccessorDescriptors[key] = {
+				cachedOwnDescriptors[key] = {
 					get: descriptor.get,
 					set: descriptor.set,
 					configurable: !!descriptor.configurable,
@@ -3213,45 +3135,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 				typeof descriptor.value === 'function' &&
 				!descriptor.value.toString().startsWith('class ')
 			) {
-				const fn: Function = descriptor.value;
-				const configurable = !!descriptor.configurable;
-				const enumerable = !!descriptor.enumerable;
-				const writable = !!descriptor.writable;
-				Object.defineProperty(proto, key, {
-					configurable: true,
-					enumerable,
-					get(this: BrowserWindow) {
-						if (!this || typeof this !== 'object' || this === proto) {
-							return fn;
-						}
-						const bound = fn.bind(this);
-						Object.defineProperty(this, key, {
-							value: bound,
-							configurable,
-							enumerable,
-							writable
-						});
-						return bound;
-					},
-					set(this: BrowserWindow, value: unknown) {
-						Object.defineProperty(this, key, {
-							value,
-							configurable,
-							enumerable,
-							writable
-						});
-					}
-				});
+				cachedMethodsToBind.push([key, descriptor.value]);
 			}
 		}
 	}
 
-	Object.defineProperties(proto, VM_GLOBAL_DESCRIPTORS);
-	WindowContextClassExtender.installLazyClassesOnPrototype(proto);
+	Object.assign(cachedOwnDescriptors, WindowContextClassExtender.getLazyClassDescriptors());
 
-	// Install static read-only class constructors and shared globals once on BrowserWindow.prototype
-	// instead of assigning ~290 own properties on every BrowserWindow instantiation.
-	Object.assign(proto, {
+	STATIC_WINDOW_GLOBALS = {
 		Node,
 		Attr,
 		ShadowRoot,
@@ -3558,5 +3449,5 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		TextEncoder,
 		TextDecoder,
 		Buffer
-	});
+	};
 })();

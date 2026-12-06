@@ -2,6 +2,63 @@ import * as PropertySymbol from '../PropertySymbol.js';
 import Window from './Window.js';
 import { Buffer } from 'buffer';
 
+const GLOBAL_WINDOW_GLOBALS: Record<string, unknown> = {
+	Array: globalThis.Array,
+	ArrayBuffer: globalThis.ArrayBuffer,
+	Boolean: globalThis.Boolean,
+	Buffer,
+	DataView: globalThis.DataView,
+	Date: globalThis.Date,
+	Error: globalThis.Error,
+	EvalError: globalThis.EvalError,
+	Float32Array: globalThis.Float32Array,
+	Float64Array: globalThis.Float64Array,
+	Function: globalThis.Function,
+	Infinity: globalThis.Infinity,
+	Int16Array: globalThis.Int16Array,
+	Int32Array: globalThis.Int32Array,
+	Int8Array: globalThis.Int8Array,
+	Intl: globalThis.Intl,
+	JSON: globalThis.JSON,
+	Map: globalThis.Map,
+	Math: globalThis.Math,
+	NaN: globalThis.NaN,
+	Number: globalThis.Number,
+	Object: globalThis.Object,
+	Promise: globalThis.Promise,
+	RangeError: globalThis.RangeError,
+	ReferenceError: globalThis.ReferenceError,
+	RegExp: globalThis.RegExp,
+	Reflect: globalThis.Reflect,
+	Set: globalThis.Set,
+	String: globalThis.String,
+	Symbol: globalThis.Symbol,
+	SyntaxError: globalThis.SyntaxError,
+	TypeError: globalThis.TypeError,
+	URIError: globalThis.URIError,
+	Uint16Array: globalThis.Uint16Array,
+	Uint32Array: globalThis.Uint32Array,
+	Uint8Array: globalThis.Uint8Array,
+	Uint8ClampedArray: globalThis.Uint8ClampedArray,
+	WeakMap: globalThis.WeakMap,
+	WeakSet: globalThis.WeakSet,
+	decodeURI: globalThis.decodeURI,
+	decodeURIComponent: globalThis.decodeURIComponent,
+	encodeURI: globalThis.encodeURI,
+	encodeURIComponent: globalThis.encodeURIComponent,
+	eval: globalThis.eval,
+	escape: globalThis.escape,
+	global: globalThis,
+	GLOBAL: globalThis,
+	root: globalThis,
+	isFinite: globalThis.isFinite,
+	isNaN: globalThis.isNaN,
+	parseFloat: globalThis.parseFloat,
+	parseInt: globalThis.parseInt,
+	undefined: globalThis.undefined,
+	unescape: globalThis.unescape
+};
+
 /**
  * Browser window.
  *
@@ -9,7 +66,7 @@ import { Buffer } from 'buffer';
  * https://developer.mozilla.org/en-US/docs/Web/API/Window.
  */
 export default class GlobalWindow extends Window {
-	// Node.js Globals (defined on GlobalWindow.prototype below to avoid per-instance writes)
+	// Node.js Globals
 	public declare Array: typeof Array;
 	public declare ArrayBuffer: typeof ArrayBuffer;
 	public declare Boolean: typeof Boolean;
@@ -85,138 +142,6 @@ export default class GlobalWindow extends Window {
 	 * @override
 	 */
 	protected override [PropertySymbol.setupVMContext](): void {
-		// Do nothing
+		Object.assign(this, GLOBAL_WINDOW_GLOBALS);
 	}
 }
-
-Object.defineProperties(GlobalWindow.prototype, {
-	Array: { value: globalThis.Array, writable: true, enumerable: true, configurable: true },
-	ArrayBuffer: {
-		value: globalThis.ArrayBuffer,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Boolean: { value: globalThis.Boolean, writable: true, enumerable: true, configurable: true },
-	Buffer: { value: Buffer, writable: true, enumerable: true, configurable: true },
-	DataView: { value: globalThis.DataView, writable: true, enumerable: true, configurable: true },
-	Date: { value: globalThis.Date, writable: true, enumerable: true, configurable: true },
-	Error: { value: globalThis.Error, writable: true, enumerable: true, configurable: true },
-	EvalError: { value: globalThis.EvalError, writable: true, enumerable: true, configurable: true },
-	Float32Array: {
-		value: globalThis.Float32Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Float64Array: {
-		value: globalThis.Float64Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Function: { value: globalThis.Function, writable: true, enumerable: true, configurable: true },
-	Infinity: { value: globalThis.Infinity, writable: true, enumerable: true, configurable: true },
-	Int16Array: {
-		value: globalThis.Int16Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Int32Array: {
-		value: globalThis.Int32Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Int8Array: { value: globalThis.Int8Array, writable: true, enumerable: true, configurable: true },
-	Intl: { value: globalThis.Intl, writable: true, enumerable: true, configurable: true },
-	JSON: { value: globalThis.JSON, writable: true, enumerable: true, configurable: true },
-	Map: { value: globalThis.Map, writable: true, enumerable: true, configurable: true },
-	Math: { value: globalThis.Math, writable: true, enumerable: true, configurable: true },
-	NaN: { value: globalThis.NaN, writable: true, enumerable: true, configurable: true },
-	Number: { value: globalThis.Number, writable: true, enumerable: true, configurable: true },
-	Object: { value: globalThis.Object, writable: true, enumerable: true, configurable: true },
-	Promise: { value: globalThis.Promise, writable: true, enumerable: true, configurable: true },
-	RangeError: {
-		value: globalThis.RangeError,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	ReferenceError: {
-		value: globalThis.ReferenceError,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	RegExp: { value: globalThis.RegExp, writable: true, enumerable: true, configurable: true },
-	Reflect: { value: globalThis.Reflect, writable: true, enumerable: true, configurable: true },
-	Set: { value: globalThis.Set, writable: true, enumerable: true, configurable: true },
-	String: { value: globalThis.String, writable: true, enumerable: true, configurable: true },
-	Symbol: { value: globalThis.Symbol, writable: true, enumerable: true, configurable: true },
-	SyntaxError: {
-		value: globalThis.SyntaxError,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	TypeError: { value: globalThis.TypeError, writable: true, enumerable: true, configurable: true },
-	URIError: { value: globalThis.URIError, writable: true, enumerable: true, configurable: true },
-	Uint16Array: {
-		value: globalThis.Uint16Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Uint32Array: {
-		value: globalThis.Uint32Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Uint8Array: {
-		value: globalThis.Uint8Array,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	Uint8ClampedArray: {
-		value: globalThis.Uint8ClampedArray,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	WeakMap: { value: globalThis.WeakMap, writable: true, enumerable: true, configurable: true },
-	WeakSet: { value: globalThis.WeakSet, writable: true, enumerable: true, configurable: true },
-	decodeURI: { value: globalThis.decodeURI, writable: true, enumerable: true, configurable: true },
-	decodeURIComponent: {
-		value: globalThis.decodeURIComponent,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	encodeURI: { value: globalThis.encodeURI, writable: true, enumerable: true, configurable: true },
-	encodeURIComponent: {
-		value: globalThis.encodeURIComponent,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	eval: { value: globalThis.eval, writable: true, enumerable: true, configurable: true },
-	escape: { value: globalThis.escape, writable: true, enumerable: true, configurable: true },
-	global: { value: globalThis, writable: true, enumerable: true, configurable: true },
-	GLOBAL: { value: globalThis, writable: true, enumerable: true, configurable: true },
-	root: { value: globalThis, writable: true, enumerable: true, configurable: true },
-	isFinite: { value: globalThis.isFinite, writable: true, enumerable: true, configurable: true },
-	isNaN: { value: globalThis.isNaN, writable: true, enumerable: true, configurable: true },
-	parseFloat: {
-		value: globalThis.parseFloat,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	},
-	parseInt: { value: globalThis.parseInt, writable: true, enumerable: true, configurable: true },
-	undefined: { value: globalThis.undefined, writable: true, enumerable: true, configurable: true },
-	unescape: { value: globalThis.unescape, writable: true, enumerable: true, configurable: true }
-});

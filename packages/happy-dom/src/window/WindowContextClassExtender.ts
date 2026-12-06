@@ -430,6 +430,15 @@ for (const [name, factory] of CLASS_FACTORIES) {
  */
 export default class WindowContextClassExtender {
 	/**
+	 * Returns the shared lazy class property descriptors to install on window instances.
+	 *
+	 * @returns Lazy class descriptors.
+	 */
+	public static getLazyClassDescriptors(): PropertyDescriptorMap {
+		return LAZY_CLASS_DESCRIPTORS;
+	}
+
+	/**
 	 * Installs lazy class getters once on BrowserWindow.prototype.
 	 *
 	 * @param prototype BrowserWindow prototype.
