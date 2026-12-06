@@ -60,13 +60,17 @@ export default abstract class CharacterData
 		const oldValue = this[PropertySymbol.data];
 		this[PropertySymbol.data] = String(data);
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				target: this,
-				type: MutationTypeEnum.characterData,
-				oldValue
-			})
-		);
+		if (this[PropertySymbol.mutationListeners].length) {
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					target: this,
+					type: MutationTypeEnum.characterData,
+					oldValue
+				})
+			);
+		} else {
+			this[PropertySymbol.clearCache]();
+		}
 	}
 
 	/**

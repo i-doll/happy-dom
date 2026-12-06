@@ -19,6 +19,10 @@ export default class ElementEventAttributeUtility {
 		element: Element,
 		property: string
 	): ((event: Event) => void) | null {
+		if (element[PropertySymbol.hasEventAttributes] === false) {
+			return null;
+		}
+
 		const cached = element[PropertySymbol.propertyEventListeners].get(property);
 		if (cached) {
 			return cached;
@@ -30,7 +34,8 @@ export default class ElementEventAttributeUtility {
 			return null;
 		}
 
-		const browserSettings = new WindowBrowserContext(window).getSettings();
+		const browserSettings =
+			window[PropertySymbol.browserSettings] || new WindowBrowserContext(window).getSettings();
 
 		if (!browserSettings || !browserSettings.enableJavaScriptEvaluation) {
 			return null;

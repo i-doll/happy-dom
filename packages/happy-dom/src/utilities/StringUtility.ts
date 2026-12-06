@@ -1,7 +1,6 @@
 const ASCII_LOWER_CASE_CACHE: Map<string, string> = new Map();
 const ASCII_UPPER_CASE_CACHE: Map<string, string> = new Map();
-const ASCII_UPPER_CASE_REGEXP = /[A-Z]/g;
-const ASCII_LOWER_CASE_REGEXP = /[a-z]/g;
+const MAX_CACHE_SIZE = 4096;
 
 /**
  * String utility.
@@ -16,13 +15,37 @@ export default class StringUtility {
 	 */
 	public static asciiLowerCase(text: string): string {
 		const cached = ASCII_LOWER_CASE_CACHE.get(text);
-		if (cached) {
+		if (cached !== undefined) {
 			return cached;
 		}
-		const newText = text.replace(ASCII_UPPER_CASE_REGEXP, (char) =>
-			String.fromCharCode(char.charCodeAt(0) + 32)
-		);
-		ASCII_LOWER_CASE_CACHE.set(text, newText);
+		let hasUpper = false;
+		const len = text.length;
+		for (let i = 0; i < len; i++) {
+			const c = text.charCodeAt(i);
+			if (c >= 65 && c <= 90) {
+				hasUpper = true;
+				break;
+			}
+		}
+		let newText = text;
+		if (hasUpper) {
+			let out = '';
+			let last = 0;
+			for (let i = 0; i < len; i++) {
+				const c = text.charCodeAt(i);
+				if (c >= 65 && c <= 90) {
+					if (i > last) {
+						out += text.slice(last, i);
+					}
+					out += String.fromCharCode(c + 32);
+					last = i + 1;
+				}
+			}
+			newText = last < len ? out + text.slice(last) : out;
+		}
+		if (ASCII_LOWER_CASE_CACHE.size < MAX_CACHE_SIZE) {
+			ASCII_LOWER_CASE_CACHE.set(text, newText);
+		}
 		return newText;
 	}
 
@@ -35,13 +58,37 @@ export default class StringUtility {
 	 */
 	public static asciiUpperCase(text: string): string {
 		const cached = ASCII_UPPER_CASE_CACHE.get(text);
-		if (cached) {
+		if (cached !== undefined) {
 			return cached;
 		}
-		const newText = text.replace(ASCII_LOWER_CASE_REGEXP, (char) =>
-			String.fromCharCode(char.charCodeAt(0) - 32)
-		);
-		ASCII_UPPER_CASE_CACHE.set(text, newText);
+		let hasLower = false;
+		const len = text.length;
+		for (let i = 0; i < len; i++) {
+			const c = text.charCodeAt(i);
+			if (c >= 97 && c <= 122) {
+				hasLower = true;
+				break;
+			}
+		}
+		let newText = text;
+		if (hasLower) {
+			let out = '';
+			let last = 0;
+			for (let i = 0; i < len; i++) {
+				const c = text.charCodeAt(i);
+				if (c >= 97 && c <= 122) {
+					if (i > last) {
+						out += text.slice(last, i);
+					}
+					out += String.fromCharCode(c - 32);
+					last = i + 1;
+				}
+			}
+			newText = last < len ? out + text.slice(last) : out;
+		}
+		if (ASCII_UPPER_CASE_CACHE.size < MAX_CACHE_SIZE) {
+			ASCII_UPPER_CASE_CACHE.set(text, newText);
+		}
 		return newText;
 	}
 }

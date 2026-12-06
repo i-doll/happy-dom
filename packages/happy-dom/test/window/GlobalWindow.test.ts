@@ -99,6 +99,7 @@ describe('GlobalWindow', () => {
 	describe('Object.getOwnPropertyNames()', () => {
 		it('Returns property names for Vitest.', () => {
 			const expected = [
+				'document',
 				'location',
 				'history',
 				'navigator',
@@ -115,7 +116,33 @@ describe('GlobalWindow', () => {
 				'innerHeight',
 				'outerWidth',
 				'outerHeight',
-				'devicePixelRatio'
+				'devicePixelRatio',
+				'IntersectionObserver',
+				'ResizeObserver',
+				'MutationObserver',
+				'DOMParser',
+				'Document',
+				'HTMLDocument',
+				'DocumentFragment',
+				'Node',
+				'Element',
+				'HTMLElement',
+				'HTMLDivElement',
+				'NodeFilter',
+				'Event',
+				'CustomEvent',
+				'MouseEvent',
+				'Request',
+				'Response',
+				'Headers',
+				'AbortController',
+				'URL',
+				'FormData',
+				'getComputedStyle',
+				'matchMedia',
+				'requestAnimationFrame',
+				'addEventListener',
+				'onclick'
 			];
 			const included: string[] = [];
 			const propertyNames = Object.getOwnPropertyNames(window);
@@ -126,6 +153,11 @@ describe('GlobalWindow', () => {
 			}
 
 			expect(included).toEqual(expected);
+			expect(window.document).toBeDefined();
+			expect(typeof window.IntersectionObserver).toBe('function');
+			expect(typeof window.MutationObserver).toBe('function');
+			expect(typeof window.DOMParser).toBe('function');
+			expect(typeof window.getComputedStyle).toBe('function');
 		});
 	});
 });

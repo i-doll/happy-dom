@@ -1,8 +1,85 @@
-import ClassMethodBinder from '../utilities/ClassMethodBinder.js';
 import type Element from '../nodes/element/Element.js';
 import * as PropertySymbol from '../PropertySymbol.js';
 
 const ATTRIBUTE_SPLIT_REGEXP = /[\t\f\n\r ]+/;
+const EMPTY_STRING_ARRAY: string[] = <string[]>(<unknown>Object.freeze([]));
+
+const DOM_TOKEN_LIST_PROXY_HANDLER: ProxyHandler<DOMTokenList> = {
+	get(target, property) {
+		if (property === 'length') {
+			return target[PropertySymbol.getTokenList]().length;
+		}
+		if (typeof property === 'symbol' || property in target) {
+			return (<any>target)[property];
+		}
+		const index = Number(property);
+		if (!isNaN(index)) {
+			return target[PropertySymbol.getTokenList]()[index];
+		}
+	},
+	set(target, property, newValue): boolean {
+		if (typeof property === 'symbol') {
+			(<any>target)[property] = newValue;
+			return true;
+		}
+		const index = Number(property);
+		if (isNaN(index)) {
+			(<any>target)[property] = newValue;
+		}
+		return true;
+	},
+	deleteProperty(target, property): boolean {
+		if (typeof property === 'symbol') {
+			delete (<any>target)[property];
+			return true;
+		}
+		const index = Number(property);
+		if (isNaN(index)) {
+			delete (<any>target)[property];
+		}
+		return true;
+	},
+	ownKeys(target): string[] {
+		return Object.keys(target[PropertySymbol.getTokenList]());
+	},
+	has(target, property): boolean {
+		if (property in target) {
+			return true;
+		}
+
+		if (typeof property === 'symbol') {
+			return false;
+		}
+
+		const index = Number(property);
+		return !isNaN(index) && index >= 0 && index < target[PropertySymbol.getTokenList]().length;
+	},
+	defineProperty(target, property, descriptor): boolean {
+		if (property in target) {
+			Object.defineProperty(target, property, descriptor);
+			return true;
+		}
+
+		return false;
+	},
+	getOwnPropertyDescriptor(target, property): PropertyDescriptor | undefined {
+		if (property in target || typeof property === 'symbol') {
+			return;
+		}
+
+		const index = Number(property);
+		const items = target[PropertySymbol.getTokenList]();
+
+		if (!isNaN(index) && items[index]) {
+			return {
+				value: items[index],
+				writable: false,
+				enumerable: true,
+				configurable: true
+			};
+		}
+	}
+};
 
 /**
  * DOM Token List.
@@ -15,10 +92,7 @@ export default class DOMTokenList {
 
 	private [PropertySymbol.ownerElement]: Element;
 	private [PropertySymbol.attributeName]: string;
-	private [PropertySymbol.cache]: { items: string[]; attributeValue: string } = {
-		items: [],
-		attributeValue: ''
-	};
+	private [PropertySymbol.cache]: { items: string[]; attributeValue: string } | null = null;
 	private [PropertySymbol.supports]: string[];
 	private [PropertySymbol.proxy]?: this;
 
@@ -42,90 +116,9 @@ export default class DOMTokenList {
 
 		this[PropertySymbol.ownerElement] = ownerElement;
 		this[PropertySymbol.attributeName] = attributeName;
-		this[PropertySymbol.supports] = supports || [];
+		this[PropertySymbol.supports] = supports || EMPTY_STRING_ARRAY;
 
-		const methodBinder = new ClassMethodBinder(this, [DOMTokenList]);
-
-		const proxy = new Proxy(this, {
-			get: (target, property) => {
-				if (property === 'length') {
-					return target[PropertySymbol.getTokenList]().length;
-				}
-				if (property in target || typeof property === 'symbol') {
-					methodBinder.bind(property);
-					return (<any>target)[property];
-				}
-				const index = Number(property);
-				if (!isNaN(index)) {
-					return target[PropertySymbol.getTokenList]()[index];
-				}
-			},
-			set(target, property, newValue): boolean {
-				methodBinder.bind(property);
-				if (typeof property === 'symbol') {
-					(<any>target)[property] = newValue;
-					return true;
-				}
-				const index = Number(property);
-				if (isNaN(index)) {
-					(<any>target)[property] = newValue;
-				}
-				return true;
-			},
-			deleteProperty(target, property): boolean {
-				if (typeof property === 'symbol') {
-					delete (<any>target)[property];
-					return true;
-				}
-				const index = Number(property);
-				if (isNaN(index)) {
-					delete (<any>target)[property];
-				}
-				return true;
-			},
-			ownKeys(target): string[] {
-				return Object.keys(target[PropertySymbol.getTokenList]());
-			},
-			has(target, property): boolean {
-				if (property in target) {
-					return true;
-				}
-
-				if (typeof property === 'symbol') {
-					return false;
-				}
-
-				const index = Number(property);
-				return !isNaN(index) && index >= 0 && index < target[PropertySymbol.getTokenList]().length;
-			},
-			defineProperty(target, property, descriptor): boolean {
-				methodBinder.preventBinding(property);
-
-				if (property in target) {
-					Object.defineProperty(target, property, descriptor);
-					return true;
-				}
-
-				return false;
-			},
-			getOwnPropertyDescriptor(target, property): PropertyDescriptor | undefined {
-				if (property in target || typeof property === 'symbol') {
-					return;
-				}
-
-				const index = Number(property);
-				const items = target[PropertySymbol.getTokenList]();
-
-				if (!isNaN(index) && items[index]) {
-					return {
-						value: items[index],
-						writable: false,
-						enumerable: true,
-						configurable: true
-					};
-				}
-			}
-		});
+		const proxy = <this>new Proxy(this, DOM_TOKEN_LIST_PROXY_HANDLER);
 		this[PropertySymbol.proxy] = proxy;
 
 		return proxy;
@@ -253,20 +246,49 @@ export default class DOMTokenList {
 	 * @param tokens Tokens.
 	 */
 	public add(...tokens: string[]): void {
-		const list = this[PropertySymbol.getTokenList]().slice();
-		const existingTokens = new Set(list);
+		const tokenLen = tokens.length;
+		const owner = this[PropertySymbol.ownerElement];
+		const attrName = this[PropertySymbol.attributeName];
+		const currentAttr = owner.getAttribute(attrName);
 
-		for (const token of tokens) {
-			if (!existingTokens.has(token)) {
-				existingTokens.add(token);
-				list.push(token);
+		if (!currentAttr) {
+			if (tokenLen === 0) {
+				owner.setAttribute(attrName, '');
+				return;
+			}
+			if (tokenLen === 1) {
+				owner.setAttribute(attrName, tokens[0]);
+				return;
+			}
+			if (tokenLen === 2) {
+				owner.setAttribute(
+					attrName,
+					tokens[0] === tokens[1] ? tokens[0] : `${tokens[0]} ${tokens[1]}`
+				);
+				return;
 			}
 		}
 
-		this[PropertySymbol.ownerElement].setAttribute(
-			this[PropertySymbol.attributeName],
-			list.join(' ')
-		);
+		const list = this[PropertySymbol.getTokenList]().slice();
+		if (list.length + tokenLen <= 12) {
+			for (let i = 0; i < tokenLen; i++) {
+				const token = tokens[i];
+				if (!list.includes(token)) {
+					list.push(token);
+				}
+			}
+		} else {
+			const existingTokens = new Set(list);
+			for (let i = 0; i < tokenLen; i++) {
+				const token = tokens[i];
+				if (!existingTokens.has(token)) {
+					existingTokens.add(token);
+					list.push(token);
+				}
+			}
+		}
+
+		owner.setAttribute(attrName, list.join(' '));
 	}
 
 	/**
@@ -276,8 +298,20 @@ export default class DOMTokenList {
 	 */
 	public remove(...tokens: string[]): void {
 		const list = this[PropertySymbol.getTokenList]();
-		const tokensToRemove = new Set(tokens);
-		const newList = list.filter((item) => !tokensToRemove.has(item));
+		const tokenLen = tokens.length;
+		let newList: string[];
+		if (tokenLen === 1) {
+			const toRemove = tokens[0];
+			newList = [];
+			for (let i = 0, max = list.length; i < max; i++) {
+				if (list[i] !== toRemove) {
+					newList.push(list[i]);
+				}
+			}
+		} else {
+			const tokensToRemove = new Set(tokens);
+			newList = list.filter((item) => !tokensToRemove.has(item));
+		}
 
 		this[PropertySymbol.ownerElement].setAttribute(
 			this[PropertySymbol.attributeName],
@@ -330,10 +364,17 @@ export default class DOMTokenList {
 		const attributeValue =
 			this[PropertySymbol.ownerElement].getAttribute(this[PropertySymbol.attributeName]) ?? '';
 
-		const cache = this[PropertySymbol.cache];
+		let cache = this[PropertySymbol.cache];
 
-		if (cache.attributeValue === attributeValue) {
-			return cache.items;
+		if (cache) {
+			if (cache.attributeValue === attributeValue) {
+				return cache.items;
+			}
+		} else if (!attributeValue) {
+			return EMPTY_STRING_ARRAY;
+		} else {
+			cache = { items: EMPTY_STRING_ARRAY, attributeValue: '' };
+			this[PropertySymbol.cache] = cache;
 		}
 
 		// It is possible to make this statement shorter by using Array.from() and Set, but this is faster when comparing using a bench test.

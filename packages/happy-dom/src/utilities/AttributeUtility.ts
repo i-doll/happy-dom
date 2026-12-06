@@ -24,9 +24,38 @@ export class AttributeUtility {
 			instance: string;
 		}
 	): void {
-		const { method, instance } = context;
 		if (contentType === 'text/html') {
-			const normalizedName = String(name).toLowerCase();
+			const str = typeof name === 'string' ? name : String(name);
+			const len = str.length;
+			if (len > 0) {
+				const firstCode = str.charCodeAt(0);
+				if (firstCode !== 45) {
+					// Fast path for common ASCII attribute names (a-z, A-Z, 0-9, _, -, :, .)
+					let isFastValid = true;
+					for (let i = 0; i < len; i++) {
+						const c = str.charCodeAt(i);
+						if (
+							!(
+								(c >= 97 && c <= 122) ||
+								(c >= 65 && c <= 90) ||
+								(c >= 48 && c <= 57) ||
+								c === 45 ||
+								c === 95 ||
+								c === 58 ||
+								c === 46
+							)
+						) {
+							isFastValid = false;
+							break;
+						}
+					}
+					if (isFastValid) {
+						return;
+					}
+				}
+			}
+			const { method, instance } = context;
+			const normalizedName = str.toLowerCase();
 			if (
 				HTML_INVALID_ATTRIBUTE_NAME_CHARACTER_REGEX.test(normalizedName) ||
 				normalizedName.length === 0 ||

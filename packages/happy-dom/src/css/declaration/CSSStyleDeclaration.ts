@@ -6,8 +6,110 @@ import * as PropertySymbol from '../../PropertySymbol.js';
 import type BrowserWindow from '../../window/BrowserWindow.js';
 import CSSComputedStyle from './computed-style/CSSComputedStyle.js';
 import type ICSSStyleDeclaration from './ICSSStyleDeclaration.js';
-import ClassMethodBinder from '../../utilities/ClassMethodBinder.js';
 import CSSPropertyList from './CSSPropertyList.js';
+
+const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
+	get(target, property) {
+		if (typeof property === 'symbol' || property in target) {
+			return (<any>target)[property];
+		}
+		if (CSSPropertyList.kebabCase[<'color'>property]) {
+			return target.getPropertyValue(property);
+		}
+		const kebab = CSSPropertyList.camelCase[<'color'>property];
+		if (kebab) {
+			return target.getPropertyValue(kebab);
+		}
+		const index = Number(property);
+		if (!isNaN(index)) {
+			return target.item(index) || undefined;
+		}
+	},
+	set(target, property, newValue): boolean {
+		if (typeof property === 'symbol' || property in target) {
+			(<any>target)[property] = newValue;
+			return true;
+		}
+		if (CSSPropertyList.kebabCase[<'color'>property]) {
+			target.setProperty(<string>property, newValue);
+			return true;
+		}
+		const kebab = CSSPropertyList.camelCase[<'color'>property];
+		if (kebab) {
+			target.setProperty(kebab, newValue);
+			return true;
+		}
+		return true;
+	},
+	deleteProperty(target, property): boolean {
+		if (typeof property === 'symbol' || property in target) {
+			delete (<any>target)[property];
+			return true;
+		}
+		return true;
+	},
+	ownKeys(target): string[] {
+		const indexKeys: string[] = [];
+		for (let i = 0, max = target.length; i < max; i++) {
+			indexKeys.push(String(i));
+		}
+		return indexKeys.concat(Object.keys(CSSPropertyList.camelCase));
+	},
+	has(target, property): boolean {
+		if (typeof property === 'symbol' || property in target) {
+			return true;
+		}
+		if (
+			CSSPropertyList.kebabCase[<'color'>property] ||
+			CSSPropertyList.camelCase[<'color'>property]
+		) {
+			return true;
+		}
+		const index = Number(property);
+		if (!isNaN(index)) {
+			return true;
+		}
+		return false;
+	},
+	defineProperty(target, property, descriptor): boolean {
+		if (property in target) {
+			Object.defineProperty(target, property, descriptor);
+			return true;
+		}
+
+		return false;
+	},
+	getOwnPropertyDescriptor(target, property): PropertyDescriptor | undefined {
+		if (typeof property === 'symbol' || property in target) {
+			return;
+		}
+
+		if (
+			CSSPropertyList.kebabCase[<'color'>property] ||
+			CSSPropertyList.camelCase[<'color'>property]
+		) {
+			return {
+				value: target.getPropertyValue(property),
+				writable: true,
+				enumerable: true,
+				configurable: true
+			};
+		}
+
+		const index = Number(property);
+		if (!isNaN(index)) {
+			const propertyName = target.item(index);
+			if (propertyName) {
+				return {
+					value: propertyName,
+					writable: true,
+					enumerable: true,
+					configurable: true
+				};
+			}
+		}
+	}
+};
 
 /* eslint-disable @typescript-eslint/no-unsafe-declaration-merging */
 /* eslint-disable @typescript-eslint/no-empty-object-type */
@@ -36,9 +138,6 @@ export default class CSSStyleDeclaration {
 	public [PropertySymbol.cache]: {
 		attributeValue: string | null;
 		propertyManager: CSSPropertyManager | null;
-	} = {
-		attributeValue: null,
-		propertyManager: null
 	};
 
 	/**
@@ -63,114 +162,16 @@ export default class CSSStyleDeclaration {
 		}
 		this[PropertySymbol.window] = window;
 		this[PropertySymbol.element] = options?.element || null;
-		this[PropertySymbol.computed] = options?.element ? !!options?.computed : false;
+		const isComputed = options?.element ? !!options?.computed : false;
+		this[PropertySymbol.computed] = isComputed;
+		this[PropertySymbol.cache] = isComputed
+			? <any>null
+			: {
+					attributeValue: null,
+					propertyManager: null
+				};
 
-		const methodBinder = new ClassMethodBinder(this, [CSSStyleDeclaration]);
-
-		return new Proxy(this, {
-			get: (target, property) => {
-				if (property in target || typeof property === 'symbol') {
-					methodBinder.bind(property);
-					return (<any>target)[property];
-				}
-				if (CSSPropertyList.kebabCase[<'color'>property]) {
-					return target.getPropertyValue(property);
-				}
-				if (CSSPropertyList.camelCase[<'color'>property]) {
-					return target.getPropertyValue(CSSPropertyList.camelCase[<'color'>property]);
-				}
-				const index = Number(property);
-				if (!isNaN(index)) {
-					return target.item(index) || undefined;
-				}
-			},
-			set(target, property, newValue): boolean {
-				methodBinder.bind(property);
-				if (property in target || typeof property === 'symbol') {
-					(<any>target)[property] = newValue;
-					return true;
-				}
-				if (CSSPropertyList.kebabCase[<'color'>property]) {
-					target.setProperty(<string>property, newValue);
-					return true;
-				}
-				if (CSSPropertyList.camelCase[<'color'>property]) {
-					target.setProperty(CSSPropertyList.camelCase[<'color'>property], newValue);
-					return true;
-				}
-				return true;
-			},
-			deleteProperty(target, property): boolean {
-				if (property in target || typeof property === 'symbol') {
-					delete (<any>target)[property];
-					return true;
-				}
-				return true;
-			},
-			ownKeys(target): string[] {
-				const indexKeys: string[] = [];
-				for (let i = 0, max = target.length; i < max; i++) {
-					indexKeys.push(String(i));
-				}
-				return indexKeys.concat(Object.keys(CSSPropertyList.camelCase));
-			},
-			has(target, property): boolean {
-				if (property in target || typeof property === 'symbol') {
-					return true;
-				}
-				if (
-					CSSPropertyList.kebabCase[<'color'>property] ||
-					CSSPropertyList.camelCase[<'color'>property]
-				) {
-					return true;
-				}
-				const index = Number(property);
-				if (!isNaN(index)) {
-					return true;
-				}
-				return false;
-			},
-			defineProperty(target, property, descriptor): boolean {
-				methodBinder.preventBinding(property);
-
-				if (property in target) {
-					Object.defineProperty(target, property, descriptor);
-					return true;
-				}
-
-				return false;
-			},
-			getOwnPropertyDescriptor(target, property): PropertyDescriptor | undefined {
-				if (property in target || typeof property === 'symbol') {
-					return;
-				}
-
-				if (
-					CSSPropertyList.kebabCase[<'color'>property] ||
-					CSSPropertyList.camelCase[<'color'>property]
-				) {
-					return {
-						value: target.getPropertyValue(property),
-						writable: true,
-						enumerable: true,
-						configurable: true
-					};
-				}
-
-				const index = Number(property);
-				if (!isNaN(index)) {
-					const propertyName = target.item(index);
-					if (propertyName) {
-						return {
-							value: propertyName,
-							writable: true,
-							enumerable: true,
-							configurable: true
-						};
-					}
-				}
-			}
-		});
+		return new Proxy(this, CSS_STYLE_DECLARATION_PROXY_HANDLER);
 	}
 
 	/**
@@ -311,7 +312,12 @@ export default class CSSStyleDeclaration {
 	 * @returns Property value.
 	 */
 	public getPropertyValue(name: string): string {
-		return this[PropertySymbol.getPropertyManager]().get(name)?.value || '';
+		const pm = this[PropertySymbol.getPropertyManager]();
+		const direct = pm.properties[name];
+		if (direct !== undefined) {
+			return direct.value;
+		}
+		return pm.get(name)?.value || '';
 	}
 
 	/**
@@ -341,7 +347,11 @@ export default class CSSStyleDeclaration {
 		}
 
 		if (this[PropertySymbol.computed]) {
-			return new CSSComputedStyle(element).getComputedStyle();
+			const cached = element[PropertySymbol.computedStyleCache]?.result;
+			if (cached) {
+				return cached;
+			}
+			return CSSComputedStyle.getComputedStyle(element);
 		}
 
 		const attributeValue = element.getAttribute('style') || '';

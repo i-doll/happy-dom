@@ -14,6 +14,7 @@ import Base64 from '../base64/Base64.js';
 import BrowserErrorCaptureEnum from '../browser/enums/BrowserErrorCaptureEnum.js';
 import type IConsole from '../console/IConsole.js';
 import type IBrowserFrame from '../browser/types/IBrowserFrame.js';
+import type IBrowserSettings from '../browser/types/IBrowserSettings.js';
 import Clipboard from '../clipboard/Clipboard.js';
 import ClipboardItem from '../clipboard/ClipboardItem.js';
 import CookieStore from '../cookie-store/CookieStore.js';
@@ -391,6 +392,10 @@ class Timeout {
 	}
 }
 
+let cachedOwnDescriptors: PropertyDescriptorMap | null = null;
+let cachedMethodsToBind: Array<[string, Function]> = [];
+let STATIC_WINDOW_GLOBALS: Record<string, unknown> = {};
+
 /**
  * Browser window.
  *
@@ -399,16 +404,16 @@ class Timeout {
  */
 export default class BrowserWindow extends EventTarget implements INodeJSGlobal {
 	// Nodes
-	public readonly Node = Node;
-	public readonly Attr = Attr;
-	public readonly ShadowRoot = ShadowRoot;
-	public readonly ProcessingInstruction = ProcessingInstruction;
-	public readonly Element = Element;
-	public readonly CharacterData = CharacterData;
-	public readonly DocumentType = DocumentType;
+	public declare readonly Node: typeof Node;
+	public declare readonly Attr: typeof Attr;
+	public declare readonly ShadowRoot: typeof ShadowRoot;
+	public declare readonly ProcessingInstruction: typeof ProcessingInstruction;
+	public declare readonly Element: typeof Element;
+	public declare readonly CharacterData: typeof CharacterData;
+	public declare readonly DocumentType: typeof DocumentType;
 	public declare readonly Animation: typeof Animation;
-	public readonly AnimationTimeline = AnimationTimeline;
-	public readonly DocumentTimeline = DocumentTimeline;
+	public declare readonly AnimationTimeline: typeof AnimationTimeline;
+	public declare readonly DocumentTimeline: typeof DocumentTimeline;
 	public declare readonly KeyframeEffect: typeof KeyframeEffect;
 
 	// Nodes that can be created using "new" keyword (populated by WindowContextClassExtender)
@@ -423,208 +428,208 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly WebSocket: typeof WebSocket;
 
 	// HTML Element classes
-	public readonly HTMLAnchorElement = HTMLAnchorElement;
-	public readonly HTMLButtonElement = HTMLButtonElement;
-	public readonly HTMLOptGroupElement = HTMLOptGroupElement;
-	public readonly HTMLOptionElement = HTMLOptionElement;
-	public readonly HTMLElement = HTMLElement;
-	public readonly HTMLUnknownElement = HTMLUnknownElement;
-	public readonly HTMLTemplateElement = HTMLTemplateElement;
-	public readonly HTMLInputElement = HTMLInputElement;
-	public readonly HTMLSelectElement = HTMLSelectElement;
-	public readonly HTMLTextAreaElement = HTMLTextAreaElement;
-	public readonly HTMLImageElement = HTMLImageElement;
-	public readonly HTMLStyleElement = HTMLStyleElement;
-	public readonly HTMLLabelElement = HTMLLabelElement;
-	public readonly HTMLSlotElement = HTMLSlotElement;
-	public readonly HTMLMetaElement = HTMLMetaElement;
-	public readonly HTMLMediaElement = HTMLMediaElement;
-	public readonly HTMLAudioElement = HTMLAudioElement;
-	public readonly HTMLVideoElement = HTMLVideoElement;
-	public readonly HTMLBaseElement = HTMLBaseElement;
-	public readonly HTMLDialogElement = HTMLDialogElement;
-	public readonly HTMLScriptElement = HTMLScriptElement;
-	public readonly HTMLLinkElement = HTMLLinkElement;
-	public readonly HTMLIFrameElement = HTMLIFrameElement;
-	public readonly HTMLFormElement = HTMLFormElement;
-	public readonly HTMLUListElement = HTMLUListElement;
-	public readonly HTMLTrackElement = HTMLTrackElement;
-	public readonly HTMLTableRowElement = HTMLTableRowElement;
-	public readonly HTMLTitleElement = HTMLTitleElement;
-	public readonly HTMLTimeElement = HTMLTimeElement;
-	public readonly HTMLTableSectionElement = HTMLTableSectionElement;
-	public readonly HTMLTableCellElement = HTMLTableCellElement;
-	public readonly HTMLTableElement = HTMLTableElement;
-	public readonly HTMLSpanElement = HTMLSpanElement;
-	public readonly HTMLSourceElement = HTMLSourceElement;
-	public readonly HTMLQuoteElement = HTMLQuoteElement;
-	public readonly HTMLProgressElement = HTMLProgressElement;
-	public readonly HTMLPreElement = HTMLPreElement;
-	public readonly HTMLPictureElement = HTMLPictureElement;
-	public readonly HTMLParamElement = HTMLParamElement;
-	public readonly HTMLParagraphElement = HTMLParagraphElement;
-	public readonly HTMLOutputElement = HTMLOutputElement;
-	public readonly HTMLOListElement = HTMLOListElement;
-	public readonly HTMLObjectElement = HTMLObjectElement;
-	public readonly HTMLMeterElement = HTMLMeterElement;
-	public readonly HTMLMenuElement = HTMLMenuElement;
-	public readonly HTMLMapElement = HTMLMapElement;
-	public readonly HTMLLIElement = HTMLLIElement;
-	public readonly HTMLLegendElement = HTMLLegendElement;
-	public readonly HTMLModElement = HTMLModElement;
-	public readonly HTMLHtmlElement = HTMLHtmlElement;
-	public readonly HTMLHRElement = HTMLHRElement;
-	public readonly HTMLHeadElement = HTMLHeadElement;
-	public readonly HTMLHeadingElement = HTMLHeadingElement;
-	public readonly HTMLFieldSetElement = HTMLFieldSetElement;
-	public readonly HTMLEmbedElement = HTMLEmbedElement;
-	public readonly HTMLDListElement = HTMLDListElement;
-	public readonly HTMLDivElement = HTMLDivElement;
-	public readonly HTMLDetailsElement = HTMLDetailsElement;
-	public readonly HTMLDataListElement = HTMLDataListElement;
-	public readonly HTMLDataElement = HTMLDataElement;
-	public readonly HTMLTableColElement = HTMLTableColElement;
-	public readonly HTMLTableCaptionElement = HTMLTableCaptionElement;
-	public readonly HTMLCanvasElement = HTMLCanvasElement;
-	public readonly HTMLBRElement = HTMLBRElement;
-	public readonly HTMLBodyElement = HTMLBodyElement;
-	public readonly HTMLAreaElement = HTMLAreaElement;
+	public declare readonly HTMLAnchorElement: typeof HTMLAnchorElement;
+	public declare readonly HTMLButtonElement: typeof HTMLButtonElement;
+	public declare readonly HTMLOptGroupElement: typeof HTMLOptGroupElement;
+	public declare readonly HTMLOptionElement: typeof HTMLOptionElement;
+	public declare readonly HTMLElement: typeof HTMLElement;
+	public declare readonly HTMLUnknownElement: typeof HTMLUnknownElement;
+	public declare readonly HTMLTemplateElement: typeof HTMLTemplateElement;
+	public declare readonly HTMLInputElement: typeof HTMLInputElement;
+	public declare readonly HTMLSelectElement: typeof HTMLSelectElement;
+	public declare readonly HTMLTextAreaElement: typeof HTMLTextAreaElement;
+	public declare readonly HTMLImageElement: typeof HTMLImageElement;
+	public declare readonly HTMLStyleElement: typeof HTMLStyleElement;
+	public declare readonly HTMLLabelElement: typeof HTMLLabelElement;
+	public declare readonly HTMLSlotElement: typeof HTMLSlotElement;
+	public declare readonly HTMLMetaElement: typeof HTMLMetaElement;
+	public declare readonly HTMLMediaElement: typeof HTMLMediaElement;
+	public declare readonly HTMLAudioElement: typeof HTMLAudioElement;
+	public declare readonly HTMLVideoElement: typeof HTMLVideoElement;
+	public declare readonly HTMLBaseElement: typeof HTMLBaseElement;
+	public declare readonly HTMLDialogElement: typeof HTMLDialogElement;
+	public declare readonly HTMLScriptElement: typeof HTMLScriptElement;
+	public declare readonly HTMLLinkElement: typeof HTMLLinkElement;
+	public declare readonly HTMLIFrameElement: typeof HTMLIFrameElement;
+	public declare readonly HTMLFormElement: typeof HTMLFormElement;
+	public declare readonly HTMLUListElement: typeof HTMLUListElement;
+	public declare readonly HTMLTrackElement: typeof HTMLTrackElement;
+	public declare readonly HTMLTableRowElement: typeof HTMLTableRowElement;
+	public declare readonly HTMLTitleElement: typeof HTMLTitleElement;
+	public declare readonly HTMLTimeElement: typeof HTMLTimeElement;
+	public declare readonly HTMLTableSectionElement: typeof HTMLTableSectionElement;
+	public declare readonly HTMLTableCellElement: typeof HTMLTableCellElement;
+	public declare readonly HTMLTableElement: typeof HTMLTableElement;
+	public declare readonly HTMLSpanElement: typeof HTMLSpanElement;
+	public declare readonly HTMLSourceElement: typeof HTMLSourceElement;
+	public declare readonly HTMLQuoteElement: typeof HTMLQuoteElement;
+	public declare readonly HTMLProgressElement: typeof HTMLProgressElement;
+	public declare readonly HTMLPreElement: typeof HTMLPreElement;
+	public declare readonly HTMLPictureElement: typeof HTMLPictureElement;
+	public declare readonly HTMLParamElement: typeof HTMLParamElement;
+	public declare readonly HTMLParagraphElement: typeof HTMLParagraphElement;
+	public declare readonly HTMLOutputElement: typeof HTMLOutputElement;
+	public declare readonly HTMLOListElement: typeof HTMLOListElement;
+	public declare readonly HTMLObjectElement: typeof HTMLObjectElement;
+	public declare readonly HTMLMeterElement: typeof HTMLMeterElement;
+	public declare readonly HTMLMenuElement: typeof HTMLMenuElement;
+	public declare readonly HTMLMapElement: typeof HTMLMapElement;
+	public declare readonly HTMLLIElement: typeof HTMLLIElement;
+	public declare readonly HTMLLegendElement: typeof HTMLLegendElement;
+	public declare readonly HTMLModElement: typeof HTMLModElement;
+	public declare readonly HTMLHtmlElement: typeof HTMLHtmlElement;
+	public declare readonly HTMLHRElement: typeof HTMLHRElement;
+	public declare readonly HTMLHeadElement: typeof HTMLHeadElement;
+	public declare readonly HTMLHeadingElement: typeof HTMLHeadingElement;
+	public declare readonly HTMLFieldSetElement: typeof HTMLFieldSetElement;
+	public declare readonly HTMLEmbedElement: typeof HTMLEmbedElement;
+	public declare readonly HTMLDListElement: typeof HTMLDListElement;
+	public declare readonly HTMLDivElement: typeof HTMLDivElement;
+	public declare readonly HTMLDetailsElement: typeof HTMLDetailsElement;
+	public declare readonly HTMLDataListElement: typeof HTMLDataListElement;
+	public declare readonly HTMLDataElement: typeof HTMLDataElement;
+	public declare readonly HTMLTableColElement: typeof HTMLTableColElement;
+	public declare readonly HTMLTableCaptionElement: typeof HTMLTableCaptionElement;
+	public declare readonly HTMLCanvasElement: typeof HTMLCanvasElement;
+	public declare readonly HTMLBRElement: typeof HTMLBRElement;
+	public declare readonly HTMLBodyElement: typeof HTMLBodyElement;
+	public declare readonly HTMLAreaElement: typeof HTMLAreaElement;
 
 	// SVG Element classes
-	public readonly SVGSVGElement = SVGSVGElement;
-	public readonly SVGAnimateElement = SVGAnimateElement;
-	public readonly SVGAnimateMotionElement = SVGAnimateMotionElement;
-	public readonly SVGAnimateTransformElement = SVGAnimateTransformElement;
-	public readonly SVGCircleElement = SVGCircleElement;
-	public readonly SVGClipPathElement = SVGClipPathElement;
-	public readonly SVGDefsElement = SVGDefsElement;
-	public readonly SVGDescElement = SVGDescElement;
-	public readonly SVGEllipseElement = SVGEllipseElement;
-	public readonly SVGFEBlendElement = SVGFEBlendElement;
-	public readonly SVGFEColorMatrixElement = SVGFEColorMatrixElement;
-	public readonly SVGFEComponentTransferElement = SVGFEComponentTransferElement;
-	public readonly SVGFECompositeElement = SVGFECompositeElement;
-	public readonly SVGFEConvolveMatrixElement = SVGFEConvolveMatrixElement;
-	public readonly SVGFEDiffuseLightingElement = SVGFEDiffuseLightingElement;
-	public readonly SVGFEDisplacementMapElement = SVGFEDisplacementMapElement;
-	public readonly SVGFEDistantLightElement = SVGFEDistantLightElement;
-	public readonly SVGFEDropShadowElement = SVGFEDropShadowElement;
-	public readonly SVGFEFloodElement = SVGFEFloodElement;
-	public readonly SVGFEFuncAElement = SVGFEFuncAElement;
-	public readonly SVGFEFuncBElement = SVGFEFuncBElement;
-	public readonly SVGFEFuncGElement = SVGFEFuncGElement;
-	public readonly SVGFEFuncRElement = SVGFEFuncRElement;
-	public readonly SVGFEGaussianBlurElement = SVGFEGaussianBlurElement;
-	public readonly SVGFEImageElement = SVGFEImageElement;
-	public readonly SVGFEMergeElement = SVGFEMergeElement;
-	public readonly SVGFEMergeNodeElement = SVGFEMergeNodeElement;
-	public readonly SVGFEMorphologyElement = SVGFEMorphologyElement;
-	public readonly SVGFEOffsetElement = SVGFEOffsetElement;
-	public readonly SVGFEPointLightElement = SVGFEPointLightElement;
-	public readonly SVGFESpecularLightingElement = SVGFESpecularLightingElement;
-	public readonly SVGFESpotLightElement = SVGFESpotLightElement;
-	public readonly SVGFETileElement = SVGFETileElement;
-	public readonly SVGFETurbulenceElement = SVGFETurbulenceElement;
-	public readonly SVGFilterElement = SVGFilterElement;
-	public readonly SVGForeignObjectElement = SVGForeignObjectElement;
-	public readonly SVGGElement = SVGGElement;
-	public readonly SVGImageElement = SVGImageElement;
-	public readonly SVGLineElement = SVGLineElement;
-	public readonly SVGLinearGradientElement = SVGLinearGradientElement;
-	public readonly SVGMarkerElement = SVGMarkerElement;
-	public readonly SVGMaskElement = SVGMaskElement;
-	public readonly SVGMetadataElement = SVGMetadataElement;
-	public readonly SVGMPathElement = SVGMPathElement;
-	public readonly SVGPathElement = SVGPathElement;
-	public readonly SVGPatternElement = SVGPatternElement;
-	public readonly SVGPolygonElement = SVGPolygonElement;
-	public readonly SVGPolylineElement = SVGPolylineElement;
-	public readonly SVGRadialGradientElement = SVGRadialGradientElement;
-	public readonly SVGRectElement = SVGRectElement;
-	public readonly SVGScriptElement = SVGScriptElement;
-	public readonly SVGSetElement = SVGSetElement;
-	public readonly SVGStopElement = SVGStopElement;
-	public readonly SVGStyleElement = SVGStyleElement;
-	public readonly SVGSwitchElement = SVGSwitchElement;
-	public readonly SVGSymbolElement = SVGSymbolElement;
-	public readonly SVGTextElement = SVGTextElement;
-	public readonly SVGTextPathElement = SVGTextPathElement;
-	public readonly SVGTitleElement = SVGTitleElement;
-	public readonly SVGTSpanElement = SVGTSpanElement;
-	public readonly SVGUseElement = SVGUseElement;
-	public readonly SVGViewElement = SVGViewElement;
+	public declare readonly SVGSVGElement: typeof SVGSVGElement;
+	public declare readonly SVGAnimateElement: typeof SVGAnimateElement;
+	public declare readonly SVGAnimateMotionElement: typeof SVGAnimateMotionElement;
+	public declare readonly SVGAnimateTransformElement: typeof SVGAnimateTransformElement;
+	public declare readonly SVGCircleElement: typeof SVGCircleElement;
+	public declare readonly SVGClipPathElement: typeof SVGClipPathElement;
+	public declare readonly SVGDefsElement: typeof SVGDefsElement;
+	public declare readonly SVGDescElement: typeof SVGDescElement;
+	public declare readonly SVGEllipseElement: typeof SVGEllipseElement;
+	public declare readonly SVGFEBlendElement: typeof SVGFEBlendElement;
+	public declare readonly SVGFEColorMatrixElement: typeof SVGFEColorMatrixElement;
+	public declare readonly SVGFEComponentTransferElement: typeof SVGFEComponentTransferElement;
+	public declare readonly SVGFECompositeElement: typeof SVGFECompositeElement;
+	public declare readonly SVGFEConvolveMatrixElement: typeof SVGFEConvolveMatrixElement;
+	public declare readonly SVGFEDiffuseLightingElement: typeof SVGFEDiffuseLightingElement;
+	public declare readonly SVGFEDisplacementMapElement: typeof SVGFEDisplacementMapElement;
+	public declare readonly SVGFEDistantLightElement: typeof SVGFEDistantLightElement;
+	public declare readonly SVGFEDropShadowElement: typeof SVGFEDropShadowElement;
+	public declare readonly SVGFEFloodElement: typeof SVGFEFloodElement;
+	public declare readonly SVGFEFuncAElement: typeof SVGFEFuncAElement;
+	public declare readonly SVGFEFuncBElement: typeof SVGFEFuncBElement;
+	public declare readonly SVGFEFuncGElement: typeof SVGFEFuncGElement;
+	public declare readonly SVGFEFuncRElement: typeof SVGFEFuncRElement;
+	public declare readonly SVGFEGaussianBlurElement: typeof SVGFEGaussianBlurElement;
+	public declare readonly SVGFEImageElement: typeof SVGFEImageElement;
+	public declare readonly SVGFEMergeElement: typeof SVGFEMergeElement;
+	public declare readonly SVGFEMergeNodeElement: typeof SVGFEMergeNodeElement;
+	public declare readonly SVGFEMorphologyElement: typeof SVGFEMorphologyElement;
+	public declare readonly SVGFEOffsetElement: typeof SVGFEOffsetElement;
+	public declare readonly SVGFEPointLightElement: typeof SVGFEPointLightElement;
+	public declare readonly SVGFESpecularLightingElement: typeof SVGFESpecularLightingElement;
+	public declare readonly SVGFESpotLightElement: typeof SVGFESpotLightElement;
+	public declare readonly SVGFETileElement: typeof SVGFETileElement;
+	public declare readonly SVGFETurbulenceElement: typeof SVGFETurbulenceElement;
+	public declare readonly SVGFilterElement: typeof SVGFilterElement;
+	public declare readonly SVGForeignObjectElement: typeof SVGForeignObjectElement;
+	public declare readonly SVGGElement: typeof SVGGElement;
+	public declare readonly SVGImageElement: typeof SVGImageElement;
+	public declare readonly SVGLineElement: typeof SVGLineElement;
+	public declare readonly SVGLinearGradientElement: typeof SVGLinearGradientElement;
+	public declare readonly SVGMarkerElement: typeof SVGMarkerElement;
+	public declare readonly SVGMaskElement: typeof SVGMaskElement;
+	public declare readonly SVGMetadataElement: typeof SVGMetadataElement;
+	public declare readonly SVGMPathElement: typeof SVGMPathElement;
+	public declare readonly SVGPathElement: typeof SVGPathElement;
+	public declare readonly SVGPatternElement: typeof SVGPatternElement;
+	public declare readonly SVGPolygonElement: typeof SVGPolygonElement;
+	public declare readonly SVGPolylineElement: typeof SVGPolylineElement;
+	public declare readonly SVGRadialGradientElement: typeof SVGRadialGradientElement;
+	public declare readonly SVGRectElement: typeof SVGRectElement;
+	public declare readonly SVGScriptElement: typeof SVGScriptElement;
+	public declare readonly SVGSetElement: typeof SVGSetElement;
+	public declare readonly SVGStopElement: typeof SVGStopElement;
+	public declare readonly SVGStyleElement: typeof SVGStyleElement;
+	public declare readonly SVGSwitchElement: typeof SVGSwitchElement;
+	public declare readonly SVGSymbolElement: typeof SVGSymbolElement;
+	public declare readonly SVGTextElement: typeof SVGTextElement;
+	public declare readonly SVGTextPathElement: typeof SVGTextPathElement;
+	public declare readonly SVGTitleElement: typeof SVGTitleElement;
+	public declare readonly SVGTSpanElement: typeof SVGTSpanElement;
+	public declare readonly SVGUseElement: typeof SVGUseElement;
+	public declare readonly SVGViewElement: typeof SVGViewElement;
 
 	// Abstract SVG Element classes
-	public readonly SVGElement = SVGElement;
-	public readonly SVGAnimationElement = SVGAnimationElement;
-	public readonly SVGComponentTransferFunctionElement = SVGComponentTransferFunctionElement;
-	public readonly SVGGeometryElement = SVGGeometryElement;
-	public readonly SVGGradientElement = SVGGradientElement;
-	public readonly SVGTextPositioningElement = SVGTextPositioningElement;
-	public readonly SVGGraphicsElement = SVGGraphicsElement;
+	public declare readonly SVGElement: typeof SVGElement;
+	public declare readonly SVGAnimationElement: typeof SVGAnimationElement;
+	public declare readonly SVGComponentTransferFunctionElement: typeof SVGComponentTransferFunctionElement;
+	public declare readonly SVGGeometryElement: typeof SVGGeometryElement;
+	public declare readonly SVGGradientElement: typeof SVGGradientElement;
+	public declare readonly SVGTextPositioningElement: typeof SVGTextPositioningElement;
+	public declare readonly SVGGraphicsElement: typeof SVGGraphicsElement;
 
 	// Event classes
-	public readonly Event = Event;
-	public readonly UIEvent = UIEvent;
-	public readonly CustomEvent = CustomEvent;
-	public readonly CloseEvent = CloseEvent;
-	public readonly AnimationEvent = AnimationEvent;
-	public readonly KeyboardEvent = KeyboardEvent;
-	public readonly MessageEvent = MessageEvent;
-	public readonly MouseEvent = MouseEvent;
-	public readonly PointerEvent = PointerEvent;
-	public readonly FocusEvent = FocusEvent;
-	public readonly WheelEvent = WheelEvent;
-	public readonly InputEvent = InputEvent;
-	public readonly ErrorEvent = ErrorEvent;
-	public readonly StorageEvent = StorageEvent;
-	public readonly SubmitEvent = SubmitEvent;
-	public readonly ProgressEvent = ProgressEvent;
-	public readonly MediaQueryListEvent = MediaQueryListEvent;
-	public readonly HashChangeEvent = HashChangeEvent;
-	public readonly ClipboardEvent = ClipboardEvent;
-	public readonly CookieChangeEvent = CookieChangeEvent;
-	public readonly TouchEvent = TouchEvent;
-	public readonly PopStateEvent = PopStateEvent;
-	public readonly Touch = Touch;
+	public declare readonly Event: typeof Event;
+	public declare readonly UIEvent: typeof UIEvent;
+	public declare readonly CustomEvent: typeof CustomEvent;
+	public declare readonly CloseEvent: typeof CloseEvent;
+	public declare readonly AnimationEvent: typeof AnimationEvent;
+	public declare readonly KeyboardEvent: typeof KeyboardEvent;
+	public declare readonly MessageEvent: typeof MessageEvent;
+	public declare readonly MouseEvent: typeof MouseEvent;
+	public declare readonly PointerEvent: typeof PointerEvent;
+	public declare readonly FocusEvent: typeof FocusEvent;
+	public declare readonly WheelEvent: typeof WheelEvent;
+	public declare readonly InputEvent: typeof InputEvent;
+	public declare readonly ErrorEvent: typeof ErrorEvent;
+	public declare readonly StorageEvent: typeof StorageEvent;
+	public declare readonly SubmitEvent: typeof SubmitEvent;
+	public declare readonly ProgressEvent: typeof ProgressEvent;
+	public declare readonly MediaQueryListEvent: typeof MediaQueryListEvent;
+	public declare readonly HashChangeEvent: typeof HashChangeEvent;
+	public declare readonly ClipboardEvent: typeof ClipboardEvent;
+	public declare readonly CookieChangeEvent: typeof CookieChangeEvent;
+	public declare readonly TouchEvent: typeof TouchEvent;
+	public declare readonly PopStateEvent: typeof PopStateEvent;
+	public declare readonly Touch: typeof Touch;
 
 	// Non-implemented event classes
-	public readonly AudioProcessingEvent = Event;
-	public readonly BeforeInputEvent = Event;
-	public readonly BeforeUnloadEvent = Event;
-	public readonly BlobEvent = Event;
-	public readonly CompositionEvent = Event;
-	public readonly CSSFontFaceLoadEvent = Event;
-	public readonly DeviceLightEvent = Event;
-	public readonly DeviceMotionEvent = Event;
-	public readonly DeviceOrientationEvent = Event;
-	public readonly DeviceProximityEvent = Event;
-	public readonly DOMTransactionEvent = Event;
-	public readonly DragEvent = Event;
-	public readonly EditingBeforeInputEvent = Event;
-	public readonly FetchEvent = Event;
-	public readonly GamepadEvent = Event;
-	public readonly IDBVersionChangeEvent = Event;
-	public readonly MediaStreamEvent = Event;
-	public readonly MutationEvent = Event;
-	public readonly OfflineAudioCompletionEvent = Event;
-	public readonly OverconstrainedError = Event;
-	public readonly PageTransitionEvent = Event;
-	public readonly PaymentRequestUpdateEvent = Event;
-	public readonly RelatedEvent = Event;
-	public readonly RTCDataChannelEvent = Event;
-	public readonly RTCIdentityErrorEvent = Event;
-	public readonly RTCIdentityEvent = Event;
-	public readonly RTCPeerConnectionIceEvent = Event;
-	public readonly SensorEvent = Event;
-	public readonly SVGEvent = Event;
-	public readonly SVGZoomEvent = Event;
-	public readonly TimeEvent = Event;
-	public readonly TrackEvent = Event;
-	public readonly TransitionEvent = Event;
-	public readonly UserProximityEvent = Event;
-	public readonly WebGLContextEvent = Event;
-	public readonly TextEvent = Event;
+	public declare readonly AudioProcessingEvent: typeof Event;
+	public declare readonly BeforeInputEvent: typeof Event;
+	public declare readonly BeforeUnloadEvent: typeof Event;
+	public declare readonly BlobEvent: typeof Event;
+	public declare readonly CompositionEvent: typeof Event;
+	public declare readonly CSSFontFaceLoadEvent: typeof Event;
+	public declare readonly DeviceLightEvent: typeof Event;
+	public declare readonly DeviceMotionEvent: typeof Event;
+	public declare readonly DeviceOrientationEvent: typeof Event;
+	public declare readonly DeviceProximityEvent: typeof Event;
+	public declare readonly DOMTransactionEvent: typeof Event;
+	public declare readonly DragEvent: typeof Event;
+	public declare readonly EditingBeforeInputEvent: typeof Event;
+	public declare readonly FetchEvent: typeof Event;
+	public declare readonly GamepadEvent: typeof Event;
+	public declare readonly IDBVersionChangeEvent: typeof Event;
+	public declare readonly MediaStreamEvent: typeof Event;
+	public declare readonly MutationEvent: typeof Event;
+	public declare readonly OfflineAudioCompletionEvent: typeof Event;
+	public declare readonly OverconstrainedError: typeof Event;
+	public declare readonly PageTransitionEvent: typeof Event;
+	public declare readonly PaymentRequestUpdateEvent: typeof Event;
+	public declare readonly RelatedEvent: typeof Event;
+	public declare readonly RTCDataChannelEvent: typeof Event;
+	public declare readonly RTCIdentityErrorEvent: typeof Event;
+	public declare readonly RTCIdentityEvent: typeof Event;
+	public declare readonly RTCPeerConnectionIceEvent: typeof Event;
+	public declare readonly SensorEvent: typeof Event;
+	public declare readonly SVGEvent: typeof Event;
+	public declare readonly SVGZoomEvent: typeof Event;
+	public declare readonly TimeEvent: typeof Event;
+	public declare readonly TrackEvent: typeof Event;
+	public declare readonly TransitionEvent: typeof Event;
+	public declare readonly UserProximityEvent: typeof Event;
+	public declare readonly WebGLContextEvent: typeof Event;
+	public declare readonly TextEvent: typeof Event;
 
 	// Other classes that has to be bound to the Window context (populated by WindowContextClassExtender)
 	public declare readonly MutationObserver: typeof MutationObserver;
@@ -662,119 +667,117 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly DOMPoint: typeof DOMPoint;
 
 	// Other classes that don't have to be bound to the Window context
-	public readonly Permissions = Permissions;
-	public readonly History = History;
-	public readonly Navigator = Navigator;
-	public readonly Clipboard = Clipboard;
-	public readonly TimeRanges = TimeRanges;
-	public readonly TextTrackCueList = TextTrackCueList;
-	public readonly ValidityState = ValidityState;
-	public readonly MutationRecord = MutationRecord;
-	public readonly IntersectionObserver = IntersectionObserver;
-	public readonly IntersectionObserverEntry = IntersectionObserverEntry;
-	public readonly CSSStyleDeclaration = CSSStyleDeclaration;
-	public readonly CSSRule = CSSRule;
-	public readonly CSSContainerRule = CSSContainerRule;
-	public readonly CSSFontFaceRule = CSSFontFaceRule;
-	public readonly CSSKeyframeRule = CSSKeyframeRule;
-	public readonly CSSKeyframesRule = CSSKeyframesRule;
-	public readonly CSSMediaRule = CSSMediaRule;
-	public readonly CSSStyleRule = CSSStyleRule;
-	public readonly CSSSupportsRule = CSSSupportsRule;
-	public readonly CSSConditionRule = CSSConditionRule;
-	public readonly CSSGroupingRule = CSSGroupingRule;
-	public readonly CSSScopeRule = CSSScopeRule;
-	public readonly DOMRect = DOMRect;
-	public readonly DOMRectReadOnly = DOMRectReadOnly;
-	public readonly Plugin = Plugin;
-	public readonly PluginArray = PluginArray;
-	public readonly Location = Location;
-	public readonly CustomElementRegistry = CustomElementRegistry;
-	public readonly ResizeObserver = ResizeObserver;
-	public readonly Blob = Blob;
-	public readonly File = File;
-	public readonly Storage = Storage;
-	public readonly CookieStore = CookieStore;
-	public readonly MimeType = MimeType;
-	public readonly MimeTypeArray = MimeTypeArray;
-	public readonly NodeFilter = NodeFilter;
-	public readonly ImageBitmap = ImageBitmap;
-	public readonly HTMLCollection = HTMLCollection;
-	public readonly HTMLFormControlCollection = HTMLFormControlsCollection;
-	public readonly HTMLOptionsCollection = HTMLOptionsCollection;
-	public readonly NodeList = NodeList;
-	public readonly RadioNodeList = RadioNodeList;
-	public readonly FileList = FileList;
-	public readonly Screen = Screen;
-	public readonly ScreenDetails = ScreenDetails;
-	public readonly ScreenDetailed = ScreenDetailed;
-	public readonly NamedNodeMap = NamedNodeMap;
-	public readonly TreeWalker = TreeWalker;
-	public readonly NodeIterator = NodeIterator;
-	public readonly DataTransfer = DataTransfer;
-	public readonly DataTransferItem = DataTransferItem;
-	public readonly DataTransferItemList = DataTransferItemList;
-	public readonly XMLSerializer = XMLSerializer;
-	public readonly ClipboardItem = ClipboardItem;
-	public readonly Selection = Selection;
-	public readonly CSSUnitValue = CSSUnitValue;
-	public readonly SVGAngle = SVGAngle;
-	public readonly SVGAnimatedAngle = SVGAnimatedAngle;
-	public readonly SVGAnimatedBoolean = SVGAnimatedBoolean;
-	public readonly SVGAnimatedEnumeration = SVGAnimatedEnumeration;
-	public readonly SVGAnimatedInteger = SVGAnimatedInteger;
-	public readonly SVGAnimatedLength = SVGAnimatedLength;
-	public readonly SVGAnimatedNumber = SVGAnimatedNumber;
-	public readonly SVGAnimatedNumberList = SVGAnimatedNumberList;
-	public readonly SVGAnimatedPreserveAspectRatio = SVGAnimatedPreserveAspectRatio;
-	public readonly SVGAnimatedRect = SVGAnimatedRect;
-	public readonly SVGAnimatedString = SVGAnimatedString;
-	public readonly SVGAnimatedTransformList = SVGAnimatedTransformList;
-	public readonly SVGLength = SVGLength;
-	public readonly SVGLengthList = SVGLengthList;
-	public readonly SVGMatrix = SVGMatrix;
-	public readonly SVGNumber = SVGNumber;
-	public readonly SVGNumberList = SVGNumberList;
-	public readonly SVGPoint = SVGPoint;
-	public readonly SVGPointList = SVGPointList;
-	public readonly SVGPreserveAspectRatio = SVGPreserveAspectRatio;
-	public readonly SVGRect = SVGRect;
-	public readonly SVGStringList = SVGStringList;
-	public readonly SVGTransform = SVGTransform;
-	public readonly SVGTransformList = SVGTransformList;
-	public readonly SVGAnimatedLengthList = SVGAnimatedLengthList;
-	public readonly SVGUnitTypes = SVGUnitTypes;
-	public readonly StylePropertyMap = StylePropertyMap;
-	public readonly StylePropertyMapReadOnly = StylePropertyMapReadOnly;
-	public readonly MediaList = MediaList;
-	public readonly CSSKeywordValue = CSSKeywordValue;
-	public readonly CSSStyleValue = CSSStyleValue;
+	public declare readonly Permissions: typeof Permissions;
+	public declare readonly History: typeof History;
+	public declare readonly Navigator: typeof Navigator;
+	public declare readonly Clipboard: typeof Clipboard;
+	public declare readonly TimeRanges: typeof TimeRanges;
+	public declare readonly TextTrackCueList: typeof TextTrackCueList;
+	public declare readonly ValidityState: typeof ValidityState;
+	public declare readonly MutationRecord: typeof MutationRecord;
+	public declare readonly IntersectionObserver: typeof IntersectionObserver;
+	public declare readonly IntersectionObserverEntry: typeof IntersectionObserverEntry;
+	public declare readonly CSSStyleDeclaration: typeof CSSStyleDeclaration;
+	public declare readonly CSSRule: typeof CSSRule;
+	public declare readonly CSSContainerRule: typeof CSSContainerRule;
+	public declare readonly CSSFontFaceRule: typeof CSSFontFaceRule;
+	public declare readonly CSSKeyframeRule: typeof CSSKeyframeRule;
+	public declare readonly CSSKeyframesRule: typeof CSSKeyframesRule;
+	public declare readonly CSSMediaRule: typeof CSSMediaRule;
+	public declare readonly CSSStyleRule: typeof CSSStyleRule;
+	public declare readonly CSSSupportsRule: typeof CSSSupportsRule;
+	public declare readonly CSSConditionRule: typeof CSSConditionRule;
+	public declare readonly CSSGroupingRule: typeof CSSGroupingRule;
+	public declare readonly CSSScopeRule: typeof CSSScopeRule;
+	public declare readonly DOMRect: typeof DOMRect;
+	public declare readonly DOMRectReadOnly: typeof DOMRectReadOnly;
+	public declare readonly Plugin: typeof Plugin;
+	public declare readonly PluginArray: typeof PluginArray;
+	public declare readonly Location: typeof Location;
+	public declare readonly CustomElementRegistry: typeof CustomElementRegistry;
+	public declare readonly ResizeObserver: typeof ResizeObserver;
+	public declare readonly Blob: typeof Blob;
+	public declare readonly File: typeof File;
+	public declare readonly Storage: typeof Storage;
+	public declare readonly CookieStore: typeof CookieStore;
+	public declare readonly MimeType: typeof MimeType;
+	public declare readonly MimeTypeArray: typeof MimeTypeArray;
+	public declare readonly NodeFilter: typeof NodeFilter;
+	public declare readonly ImageBitmap: typeof ImageBitmap;
+	public declare readonly HTMLCollection: typeof HTMLCollection;
+	public declare readonly HTMLFormControlCollection: typeof HTMLFormControlsCollection;
+	public declare readonly HTMLOptionsCollection: typeof HTMLOptionsCollection;
+	public declare readonly NodeList: typeof NodeList;
+	public declare readonly RadioNodeList: typeof RadioNodeList;
+	public declare readonly FileList: typeof FileList;
+	public declare readonly Screen: typeof Screen;
+	public declare readonly ScreenDetails: typeof ScreenDetails;
+	public declare readonly ScreenDetailed: typeof ScreenDetailed;
+	public declare readonly NamedNodeMap: typeof NamedNodeMap;
+	public declare readonly TreeWalker: typeof TreeWalker;
+	public declare readonly NodeIterator: typeof NodeIterator;
+	public declare readonly DataTransfer: typeof DataTransfer;
+	public declare readonly DataTransferItem: typeof DataTransferItem;
+	public declare readonly DataTransferItemList: typeof DataTransferItemList;
+	public declare readonly XMLSerializer: typeof XMLSerializer;
+	public declare readonly ClipboardItem: typeof ClipboardItem;
+	public declare readonly Selection: typeof Selection;
+	public declare readonly CSSUnitValue: typeof CSSUnitValue;
+	public declare readonly SVGAngle: typeof SVGAngle;
+	public declare readonly SVGAnimatedAngle: typeof SVGAnimatedAngle;
+	public declare readonly SVGAnimatedBoolean: typeof SVGAnimatedBoolean;
+	public declare readonly SVGAnimatedEnumeration: typeof SVGAnimatedEnumeration;
+	public declare readonly SVGAnimatedInteger: typeof SVGAnimatedInteger;
+	public declare readonly SVGAnimatedLength: typeof SVGAnimatedLength;
+	public declare readonly SVGAnimatedNumber: typeof SVGAnimatedNumber;
+	public declare readonly SVGAnimatedNumberList: typeof SVGAnimatedNumberList;
+	public declare readonly SVGAnimatedPreserveAspectRatio: typeof SVGAnimatedPreserveAspectRatio;
+	public declare readonly SVGAnimatedRect: typeof SVGAnimatedRect;
+	public declare readonly SVGAnimatedString: typeof SVGAnimatedString;
+	public declare readonly SVGAnimatedTransformList: typeof SVGAnimatedTransformList;
+	public declare readonly SVGLength: typeof SVGLength;
+	public declare readonly SVGLengthList: typeof SVGLengthList;
+	public declare readonly SVGMatrix: typeof SVGMatrix;
+	public declare readonly SVGNumber: typeof SVGNumber;
+	public declare readonly SVGNumberList: typeof SVGNumberList;
+	public declare readonly SVGPoint: typeof SVGPoint;
+	public declare readonly SVGPointList: typeof SVGPointList;
+	public declare readonly SVGPreserveAspectRatio: typeof SVGPreserveAspectRatio;
+	public declare readonly SVGRect: typeof SVGRect;
+	public declare readonly SVGStringList: typeof SVGStringList;
+	public declare readonly SVGTransform: typeof SVGTransform;
+	public declare readonly SVGTransformList: typeof SVGTransformList;
+	public declare readonly SVGAnimatedLengthList: typeof SVGAnimatedLengthList;
+	public declare readonly SVGUnitTypes: typeof SVGUnitTypes;
+	public declare readonly StylePropertyMap: typeof StylePropertyMap;
+	public declare readonly StylePropertyMapReadOnly: typeof StylePropertyMapReadOnly;
+	public declare readonly MediaList: typeof MediaList;
+	public declare readonly CSSKeywordValue: typeof CSSKeywordValue;
+	public declare readonly CSSStyleValue: typeof CSSStyleValue;
 	public readonly Window = <typeof BrowserWindow>this.constructor;
 
 	// Node.js Classes
-	public readonly URLSearchParams = URLSearchParams;
-	public readonly WritableStream = Stream.Writable;
-	public readonly ReadableStream = ReadableStream;
-	public readonly TransformStream = Stream.Transform;
-	public readonly PerformanceObserver = PerformanceObserver;
-	public readonly PerformanceEntry = PerformanceEntry;
-	public readonly PerformanceObserverEntryList = <new () => IPerformanceObserverEntryList>(
-		PerformanceObserverEntryList
-	);
+	public declare readonly URLSearchParams: typeof URLSearchParams;
+	public declare readonly WritableStream: typeof Stream.Writable;
+	public declare readonly ReadableStream: typeof ReadableStream;
+	public declare readonly TransformStream: typeof Stream.Transform;
+	public declare readonly PerformanceObserver: typeof PerformanceObserver;
+	public declare readonly PerformanceEntry: typeof PerformanceEntry;
+	public declare readonly PerformanceObserverEntryList: new () => IPerformanceObserverEntryList;
 
 	// Public properties.
 	public readonly document: Document;
 	public readonly customElements: CustomElementRegistry = new CustomElementRegistry(this);
 	public readonly window: BrowserWindow = this;
 	public readonly globalThis: BrowserWindow = this;
-	public readonly performance: typeof performance = performance;
-	public readonly screenLeft: number = 0;
-	public readonly screenTop: number = 0;
-	public readonly screenX: number = 0;
-	public readonly screenY: number = 0;
-	public readonly crypto: typeof webcrypto = webcrypto;
-	public readonly TextEncoder: typeof TextEncoder = TextEncoder;
-	public readonly TextDecoder: typeof TextDecoder = TextDecoder;
+	public declare readonly performance: typeof performance;
+	public declare readonly screenLeft: number;
+	public declare readonly screenTop: number;
+	public declare readonly screenX: number;
+	public declare readonly screenY: number;
+	public declare readonly crypto: typeof webcrypto;
+	public declare readonly TextEncoder: typeof TextEncoder;
+	public declare readonly TextDecoder: typeof TextDecoder;
 	public readonly closed = false;
 	public console: IConsole;
 	public name = '';
@@ -783,7 +786,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare Array: typeof Array;
 	public declare ArrayBuffer: typeof ArrayBuffer;
 	public declare Boolean: typeof Boolean;
-	public Buffer: typeof Buffer = Buffer;
+	public declare Buffer: typeof Buffer;
 	public declare DataView: typeof DataView;
 	public declare Date: typeof Date;
 	public declare Error: typeof Error;
@@ -848,12 +851,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public [PropertySymbol.mutationObservers]: MutationObserver[] = [];
 	public readonly [PropertySymbol.readyStateManager]: DocumentReadyStateManager;
 	public [PropertySymbol.location]: Location;
-	public [PropertySymbol.history]: History;
-	public [PropertySymbol.navigator]: Navigator;
-	public [PropertySymbol.screen]: Screen;
-	public [PropertySymbol.sessionStorage]: Storage;
-	public [PropertySymbol.localStorage]: Storage;
-	public [PropertySymbol.cookieStore]: CookieStore;
+	public [PropertySymbol.history]: History | null = null;
+	public [PropertySymbol.navigator]: Navigator | null = null;
+	public [PropertySymbol.screen]: Screen | null = null;
+	public [PropertySymbol.sessionStorage]: Storage | null = null;
+	public [PropertySymbol.localStorage]: Storage | null = null;
+	public [PropertySymbol.cookieStore]: CookieStore | null = null;
+	public [PropertySymbol.browserSettings]: IBrowserSettings;
+	public [PropertySymbol.hasCaptureListeners] = false;
 	public [PropertySymbol.self]: BrowserWindow | null = this;
 	public [PropertySymbol.top]: BrowserWindow | null = this;
 	public [PropertySymbol.parent]: BrowserWindow | null = this;
@@ -861,25 +866,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public [PropertySymbol.frames]: BrowserWindow = this;
 	public [PropertySymbol.internalId]: number = -1;
 	public [PropertySymbol.customElementReactionStack] = new CustomElementReactionStack(this);
-	public [PropertySymbol.modules]: {
-		json: Map<string, IModule>;
-		css: Map<string, IModule>;
-		esm: Map<string, IModule>;
-	} = {
-		json: new Map(),
-		css: new Map(),
-		esm: new Map()
-	};
 	public [PropertySymbol.moduleImportMap]: IModuleImportMap | null = null;
 	public [PropertySymbol.openWebSockets]: WebSocket[] = [];
-	public [PropertySymbol.propertyEventListeners]: Map<string, ((event: Event) => void) | null> =
-		new Map();
-	public [PropertySymbol.querySelectorCache]: Map<string, Array<Array<SelectorItem>>> = new Map();
 
 	/* eslint-enable jsdoc/require-jsdoc */
 
 	// Private properties
 	#browserFrame: IBrowserFrame;
+	#vmContextInitialized = false;
 	#innerWidth: number | null = null;
 	#innerHeight: number | null = null;
 	#outerWidth: number | null = null;
@@ -888,6 +882,13 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	#zeroDelayTimeout: { timeouts: Array<Timeout> | null } = { timeouts: null };
 	#timerLoopStacks: string[] = [];
 	#timerLoopLimits: ITimerLoopsLimit[] = [];
+	#modules: {
+		json: Map<string, IModule>;
+		css: Map<string, IModule>;
+		esm: Map<string, IModule>;
+	} | null = null;
+	#propertyEventListeners: Map<string, ((event: Event) => void) | null> | null = null;
+	#querySelectorCache: Map<string, Array<Array<SelectorItem>>> | null = null;
 
 	/**
 	 * Constructor.
@@ -900,25 +901,22 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		super();
 
 		this.#browserFrame = browserFrame;
+		this[PropertySymbol.browserSettings] = browserFrame.page.context.browser.settings;
 
 		this[PropertySymbol.validateJavaScriptExecutionEnvironment]();
 
 		this.console = browserFrame.page.console;
 
 		this[PropertySymbol.readyStateManager] = new DocumentReadyStateManager(browserFrame);
-		this[PropertySymbol.navigator] = new Navigator(this);
-		this[PropertySymbol.screen] = new Screen();
-		this[PropertySymbol.sessionStorage] = new Storage();
-		this[PropertySymbol.localStorage] = new Storage();
-		this[PropertySymbol.cookieStore] = new CookieStore(PropertySymbol.illegalConstructor, this);
 		this[PropertySymbol.location] = new Location(this.#browserFrame, options?.url ?? 'about:blank');
-		this[PropertySymbol.history] = new History(this.#browserFrame, this);
 
 		browserFrame[PropertySymbol.history].currentItem.href = options?.url ?? 'about:blank';
 
 		WindowBrowserContext.setWindowBrowserFrameRelation(this, this.#browserFrame);
 
 		this[PropertySymbol.setupVMContext]();
+
+		this[PropertySymbol.bindMethods]();
 
 		WindowContextClassExtender.extendClasses(this);
 
@@ -949,8 +947,38 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			loadEvent[PropertySymbol.eventPhase] = EventPhaseEnum.none;
 			loadEvent[PropertySymbol.dispatching] = false;
 		});
+	}
 
-		this[PropertySymbol.bindMethods]();
+	/**
+	 * Returns modules cache (lazily initialized).
+	 */
+	public get [PropertySymbol.modules](): {
+		json: Map<string, IModule>;
+		css: Map<string, IModule>;
+		esm: Map<string, IModule>;
+	} {
+		return (this.#modules ??= {
+			json: new Map(),
+			css: new Map(),
+			esm: new Map()
+		});
+	}
+
+	/**
+	 * Returns property event listeners map (lazily initialized).
+	 */
+	public get [PropertySymbol.propertyEventListeners](): Map<
+		string,
+		((event: Event) => void) | null
+	> {
+		return (this.#propertyEventListeners ??= new Map());
+	}
+
+	/**
+	 * Returns query selector cache (lazily initialized).
+	 */
+	public get [PropertySymbol.querySelectorCache](): Map<string, Array<Array<SelectorItem>>> {
+		return (this.#querySelectorCache ??= new Map());
 	}
 
 	// Events
@@ -2044,35 +2072,35 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * Returns history.
 	 */
 	public get history(): History {
-		return this[PropertySymbol.history];
+		return (this[PropertySymbol.history] ??= new History(this.#browserFrame, this));
 	}
 
 	/**
 	 * Returns navigator.
 	 */
 	public get navigator(): Navigator {
-		return this[PropertySymbol.navigator];
+		return (this[PropertySymbol.navigator] ??= new Navigator(this));
 	}
 
 	/**
 	 * Returns screen.
 	 */
 	public get screen(): Screen {
-		return this[PropertySymbol.screen];
+		return (this[PropertySymbol.screen] ??= new Screen());
 	}
 
 	/**
 	 * Returns session storage.
 	 */
 	public get sessionStorage(): Storage {
-		return this[PropertySymbol.sessionStorage];
+		return (this[PropertySymbol.sessionStorage] ??= new Storage());
 	}
 
 	/**
 	 * Returns local storage.
 	 */
 	public get localStorage(): Storage {
-		return this[PropertySymbol.localStorage];
+		return (this[PropertySymbol.localStorage] ??= new Storage());
 	}
 
 	/**
@@ -2081,7 +2109,10 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * @see https://developer.mozilla.org/en-US/docs/Web/API/Window/cookieStore
 	 */
 	public get cookieStore(): CookieStore {
-		return this[PropertySymbol.cookieStore];
+		return (this[PropertySymbol.cookieStore] ??= new CookieStore(
+			PropertySymbol.illegalConstructor,
+			this
+		));
 	}
 
 	/**
@@ -2932,7 +2963,22 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * @returns any.
 	 */
 	public [PropertySymbol.evaluateScript](code: string, options?: { filename?: string }): any {
+		this[PropertySymbol.ensureVMContext]();
 		return new VM.Script(code, options).runInContext(this);
+	}
+
+	/**
+	 * Ensures the VM context is initialized.
+	 */
+	public [PropertySymbol.ensureVMContext](): void {
+		if (this.#vmContextInitialized) {
+			return;
+		}
+		this.#vmContextInitialized = true;
+		if (!VM.isContext(this)) {
+			VM.createContext(this);
+		}
+		VMGlobalPropertyScript.runInContext(this);
 	}
 
 	/**
@@ -2941,11 +2987,11 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	protected [PropertySymbol.setupVMContext](): void {
 		if (!VM.isContext(this)) {
 			VM.createContext(this);
-
 			// Sets global properties from the VM to the Window object.
 			// Otherwise "this.Array" will be undefined for example.
 			VMGlobalPropertyScript.runInContext(this);
 		}
+		this.#vmContextInitialized = true;
 	}
 
 	/**
@@ -3018,17 +3064,19 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			this.customElements[PropertySymbol.destroy]();
 		}
 
-		if (this.history[PropertySymbol.destroy]) {
-			this.history[PropertySymbol.destroy]();
+		if (this[PropertySymbol.history]?.[PropertySymbol.destroy]) {
+			this[PropertySymbol.history][PropertySymbol.destroy]();
 		}
 
-		this[PropertySymbol.querySelectorCache].clear();
+		if (this.#querySelectorCache) {
+			this.#querySelectorCache.clear();
+		}
 
-		this[PropertySymbol.modules].json.clear();
-		this[PropertySymbol.modules].css.clear();
-		this[PropertySymbol.modules].esm.clear();
-
-		this.document[PropertySymbol.preloads].clear();
+		if (this.#modules) {
+			this.#modules.json.clear();
+			this.#modules.css.clear();
+			this.#modules.esm.clear();
+		}
 
 		this.document[PropertySymbol.activeElement] = null;
 		this.document[PropertySymbol.nextActiveElement] = null;
@@ -3043,32 +3091,363 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	}
 
 	/**
-	 * Binds methods to a window as scope.
+	 * Binds methods and installs own window globals/lazy descriptors on the window instance.
 	 */
 	public [PropertySymbol.bindMethods](): void {
-		for (const _class of [BrowserWindow, EventTarget]) {
-			const propertyDescriptors = Object.getOwnPropertyDescriptors(_class.prototype);
-			const keys: Array<string | symbol> = Object.keys(propertyDescriptors);
-
-			for (const key of keys) {
-				const descriptor = propertyDescriptors[<string>key];
-				if (descriptor.get || descriptor.set) {
-					Object.defineProperty(this, key, {
-						...descriptor,
-						get: descriptor.get?.bind(this),
-						set: descriptor.set?.bind(this)
-					});
-				} else if (
-					key !== 'constructor' &&
-					typeof descriptor.value === 'function' &&
-					!descriptor.value.toString().startsWith('class ')
-				) {
-					Object.defineProperty(this, key, {
-						...descriptor,
-						value: descriptor.value.bind(this)
-					});
-				}
-			}
+		Object.assign(this, STATIC_WINDOW_GLOBALS);
+		Object.defineProperties(this, cachedOwnDescriptors!);
+		const methods = cachedMethodsToBind;
+		for (let i = 0, max = methods.length; i < max; i++) {
+			const entry = methods[i];
+			(<any>this)[entry[0]] = entry[1].bind(this);
 		}
 	}
 }
+
+// Prebuild shared descriptor maps and static window globals once so each window
+// gets all own properties (for Object.getOwnPropertyNames / Vitest populateGlobal)
+// with minimal per-window CPU and memory overhead.
+(() => {
+	const seen = new Set<string>();
+	cachedOwnDescriptors = {};
+	cachedMethodsToBind = [];
+
+	for (const _class of [BrowserWindow, EventTarget]) {
+		const propertyDescriptors = Object.getOwnPropertyDescriptors(_class.prototype);
+		const keys = Object.keys(propertyDescriptors);
+
+		for (let i = 0, max = keys.length; i < max; i++) {
+			const key = keys[i];
+			if (seen.has(key)) {
+				continue;
+			}
+			seen.add(key);
+			const descriptor = propertyDescriptors[key];
+			if (descriptor.get || descriptor.set) {
+				cachedOwnDescriptors[key] = {
+					get: descriptor.get,
+					set: descriptor.set,
+					configurable: !!descriptor.configurable,
+					enumerable: !!descriptor.enumerable
+				};
+			} else if (
+				key !== 'constructor' &&
+				typeof descriptor.value === 'function' &&
+				!descriptor.value.toString().startsWith('class ')
+			) {
+				cachedMethodsToBind.push([key, descriptor.value]);
+			}
+		}
+	}
+
+	Object.assign(cachedOwnDescriptors, WindowContextClassExtender.getLazyClassDescriptors());
+
+	STATIC_WINDOW_GLOBALS = {
+		Node,
+		Attr,
+		ShadowRoot,
+		ProcessingInstruction,
+		Element,
+		CharacterData,
+		DocumentType,
+		AnimationTimeline,
+		DocumentTimeline,
+		HTMLAnchorElement,
+		HTMLButtonElement,
+		HTMLOptGroupElement,
+		HTMLOptionElement,
+		HTMLElement,
+		HTMLUnknownElement,
+		HTMLTemplateElement,
+		HTMLInputElement,
+		HTMLSelectElement,
+		HTMLTextAreaElement,
+		HTMLImageElement,
+		HTMLStyleElement,
+		HTMLLabelElement,
+		HTMLSlotElement,
+		HTMLMetaElement,
+		HTMLMediaElement,
+		HTMLAudioElement,
+		HTMLVideoElement,
+		HTMLBaseElement,
+		HTMLDialogElement,
+		HTMLScriptElement,
+		HTMLLinkElement,
+		HTMLIFrameElement,
+		HTMLFormElement,
+		HTMLUListElement,
+		HTMLTrackElement,
+		HTMLTableRowElement,
+		HTMLTitleElement,
+		HTMLTimeElement,
+		HTMLTableSectionElement,
+		HTMLTableCellElement,
+		HTMLTableElement,
+		HTMLSpanElement,
+		HTMLSourceElement,
+		HTMLQuoteElement,
+		HTMLProgressElement,
+		HTMLPreElement,
+		HTMLPictureElement,
+		HTMLParamElement,
+		HTMLParagraphElement,
+		HTMLOutputElement,
+		HTMLOListElement,
+		HTMLObjectElement,
+		HTMLMeterElement,
+		HTMLMenuElement,
+		HTMLMapElement,
+		HTMLLIElement,
+		HTMLLegendElement,
+		HTMLModElement,
+		HTMLHtmlElement,
+		HTMLHRElement,
+		HTMLHeadElement,
+		HTMLHeadingElement,
+		HTMLFieldSetElement,
+		HTMLEmbedElement,
+		HTMLDListElement,
+		HTMLDivElement,
+		HTMLDetailsElement,
+		HTMLDataListElement,
+		HTMLDataElement,
+		HTMLTableColElement,
+		HTMLTableCaptionElement,
+		HTMLCanvasElement,
+		HTMLBRElement,
+		HTMLBodyElement,
+		HTMLAreaElement,
+		SVGSVGElement,
+		SVGAnimateElement,
+		SVGAnimateMotionElement,
+		SVGAnimateTransformElement,
+		SVGCircleElement,
+		SVGClipPathElement,
+		SVGDefsElement,
+		SVGDescElement,
+		SVGEllipseElement,
+		SVGFEBlendElement,
+		SVGFEColorMatrixElement,
+		SVGFEComponentTransferElement,
+		SVGFECompositeElement,
+		SVGFEConvolveMatrixElement,
+		SVGFEDiffuseLightingElement,
+		SVGFEDisplacementMapElement,
+		SVGFEDistantLightElement,
+		SVGFEDropShadowElement,
+		SVGFEFloodElement,
+		SVGFEFuncAElement,
+		SVGFEFuncBElement,
+		SVGFEFuncGElement,
+		SVGFEFuncRElement,
+		SVGFEGaussianBlurElement,
+		SVGFEImageElement,
+		SVGFEMergeElement,
+		SVGFEMergeNodeElement,
+		SVGFEMorphologyElement,
+		SVGFEOffsetElement,
+		SVGFEPointLightElement,
+		SVGFESpecularLightingElement,
+		SVGFESpotLightElement,
+		SVGFETileElement,
+		SVGFETurbulenceElement,
+		SVGFilterElement,
+		SVGForeignObjectElement,
+		SVGGElement,
+		SVGImageElement,
+		SVGLineElement,
+		SVGLinearGradientElement,
+		SVGMarkerElement,
+		SVGMaskElement,
+		SVGMetadataElement,
+		SVGMPathElement,
+		SVGPathElement,
+		SVGPatternElement,
+		SVGPolygonElement,
+		SVGPolylineElement,
+		SVGRadialGradientElement,
+		SVGRectElement,
+		SVGScriptElement,
+		SVGSetElement,
+		SVGStopElement,
+		SVGStyleElement,
+		SVGSwitchElement,
+		SVGSymbolElement,
+		SVGTextElement,
+		SVGTextPathElement,
+		SVGTitleElement,
+		SVGTSpanElement,
+		SVGUseElement,
+		SVGViewElement,
+		SVGElement,
+		SVGAnimationElement,
+		SVGComponentTransferFunctionElement,
+		SVGGeometryElement,
+		SVGGradientElement,
+		SVGTextPositioningElement,
+		SVGGraphicsElement,
+		Event,
+		UIEvent,
+		CustomEvent,
+		CloseEvent,
+		AnimationEvent,
+		KeyboardEvent,
+		MessageEvent,
+		MouseEvent,
+		PointerEvent,
+		FocusEvent,
+		WheelEvent,
+		InputEvent,
+		ErrorEvent,
+		StorageEvent,
+		SubmitEvent,
+		ProgressEvent,
+		MediaQueryListEvent,
+		HashChangeEvent,
+		ClipboardEvent,
+		CookieChangeEvent,
+		TouchEvent,
+		PopStateEvent,
+		Touch,
+		AudioProcessingEvent: Event,
+		BeforeInputEvent: Event,
+		BeforeUnloadEvent: Event,
+		BlobEvent: Event,
+		CompositionEvent: Event,
+		CSSFontFaceLoadEvent: Event,
+		DeviceLightEvent: Event,
+		DeviceMotionEvent: Event,
+		DeviceOrientationEvent: Event,
+		DeviceProximityEvent: Event,
+		DOMTransactionEvent: Event,
+		DragEvent: Event,
+		EditingBeforeInputEvent: Event,
+		FetchEvent: Event,
+		GamepadEvent: Event,
+		IDBVersionChangeEvent: Event,
+		MediaStreamEvent: Event,
+		MutationEvent: Event,
+		OfflineAudioCompletionEvent: Event,
+		OverconstrainedError: Event,
+		PageTransitionEvent: Event,
+		PaymentRequestUpdateEvent: Event,
+		RelatedEvent: Event,
+		RTCDataChannelEvent: Event,
+		RTCIdentityErrorEvent: Event,
+		RTCIdentityEvent: Event,
+		RTCPeerConnectionIceEvent: Event,
+		SensorEvent: Event,
+		SVGEvent: Event,
+		SVGZoomEvent: Event,
+		TimeEvent: Event,
+		TrackEvent: Event,
+		TransitionEvent: Event,
+		UserProximityEvent: Event,
+		WebGLContextEvent: Event,
+		TextEvent: Event,
+		Permissions,
+		History,
+		Navigator,
+		Clipboard,
+		TimeRanges,
+		TextTrackCueList,
+		ValidityState,
+		MutationRecord,
+		IntersectionObserver,
+		IntersectionObserverEntry,
+		CSSStyleDeclaration,
+		CSSRule,
+		CSSContainerRule,
+		CSSFontFaceRule,
+		CSSKeyframeRule,
+		CSSKeyframesRule,
+		CSSMediaRule,
+		CSSStyleRule,
+		CSSSupportsRule,
+		CSSConditionRule,
+		CSSGroupingRule,
+		CSSScopeRule,
+		DOMRect,
+		DOMRectReadOnly,
+		Plugin,
+		PluginArray,
+		Location,
+		CustomElementRegistry,
+		ResizeObserver,
+		Blob,
+		File,
+		Storage,
+		CookieStore,
+		MimeType,
+		MimeTypeArray,
+		NodeFilter,
+		ImageBitmap,
+		HTMLCollection,
+		HTMLFormControlCollection: HTMLFormControlsCollection,
+		HTMLOptionsCollection,
+		NodeList,
+		RadioNodeList,
+		FileList,
+		Screen,
+		ScreenDetails,
+		ScreenDetailed,
+		NamedNodeMap,
+		TreeWalker,
+		NodeIterator,
+		DataTransfer,
+		DataTransferItem,
+		DataTransferItemList,
+		XMLSerializer,
+		ClipboardItem,
+		Selection,
+		CSSUnitValue,
+		SVGAngle,
+		SVGAnimatedAngle,
+		SVGAnimatedBoolean,
+		SVGAnimatedEnumeration,
+		SVGAnimatedInteger,
+		SVGAnimatedLength,
+		SVGAnimatedNumber,
+		SVGAnimatedNumberList,
+		SVGAnimatedPreserveAspectRatio,
+		SVGAnimatedRect,
+		SVGAnimatedString,
+		SVGAnimatedTransformList,
+		SVGLength,
+		SVGLengthList,
+		SVGMatrix,
+		SVGNumber,
+		SVGNumberList,
+		SVGPoint,
+		SVGPointList,
+		SVGPreserveAspectRatio,
+		SVGRect,
+		SVGStringList,
+		SVGTransform,
+		SVGTransformList,
+		SVGAnimatedLengthList,
+		SVGUnitTypes,
+		StylePropertyMap,
+		StylePropertyMapReadOnly,
+		MediaList,
+		CSSKeywordValue,
+		CSSStyleValue,
+		URLSearchParams,
+		WritableStream: Stream.Writable,
+		ReadableStream,
+		TransformStream: Stream.Transform,
+		PerformanceObserver,
+		PerformanceEntry,
+		PerformanceObserverEntryList,
+		performance,
+		screenLeft: 0,
+		screenTop: 0,
+		screenX: 0,
+		screenY: 0,
+		crypto: webcrypto,
+		TextEncoder,
+		TextDecoder,
+		Buffer
+	};
+})();

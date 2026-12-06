@@ -2842,5 +2842,61 @@ describe('Element', () => {
 			div.dispatchEvent(new Event('click'));
 			expect((<any>window)['divClicked']).toBe(undefined);
 		});
+
+		it('Preserves inline event attribute handler when cloning an element.', () => {
+			const div = document.createElement('div');
+			div.setAttribute('onclick', 'clonedDivClicked = true');
+			const clone = <Element>div.cloneNode(true);
+			clone.dispatchEvent(new Event('click'));
+			expect((<any>window)['clonedDivClicked']).toBe(true);
+		});
+
+		it('Evaluates uncached inline event attribute on an ancestor during bubbling.', () => {
+			const parent = document.createElement('div');
+			parent.setAttribute('onclick', 'ancestorInlineClicked = true');
+			const child = document.createElement('span');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+
+			child.dispatchEvent(new Event('click', { bubbles: true }));
+			expect((<any>window)['ancestorInlineClicked']).toBe(true);
+		});
+	});
+
+	describe('set textContent() live childNodes', () => {
+		it('Preserves the backing array of an already-accessed childNodes NodeList on detached elements.', () => {
+			const el = document.createElement('div');
+			const nodes = el.childNodes;
+			expect(nodes.length).toBe(0);
+
+			el.textContent = 'hello';
+			expect(nodes.length).toBe(1);
+			expect(el.childNodes.length).toBe(1);
+			expect(nodes[0].textContent).toBe('hello');
+		});
+	});
+
+	describe('named ID HTMLCollection retention', () => {
+		it('Keeps retained live HTMLCollection updated when elements sharing an ID are removed.', () => {
+			const first = document.createElement('div');
+			first.id = 'sharedId';
+			const second = document.createElement('div');
+			second.id = 'sharedId';
+
+			document.body.appendChild(first);
+			document.body.appendChild(second);
+
+			const collection = (<any>window)['sharedId'];
+			expect(collection.length).toBe(2);
+
+			first.remove();
+			expect(collection.length).toBe(1);
+			expect(collection[0]).toBe(second);
+			expect((<any>window)['sharedId']).toBe(second);
+
+			second.remove();
+			expect(collection.length).toBe(0);
+			expect('sharedId' in window).toBe(false);
+		});
 	});
 });

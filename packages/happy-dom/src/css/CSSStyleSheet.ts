@@ -16,6 +16,7 @@ export default class CSSStyleSheet {
 	protected declare [PropertySymbol.window]: BrowserWindow;
 
 	public readonly cssRules: CSSRule[] = [];
+	public [PropertySymbol.ruleIndex]: any = null;
 
 	// TODO: MediaList is not fully implemented.
 	public media: MediaList | string;
@@ -80,12 +81,14 @@ export default class CSSStyleSheet {
 				);
 			}
 			this.cssRules.splice(index, 0, rules[0]);
+			this[PropertySymbol.ruleIndex] = null;
 			return index;
 		}
 
 		const newIndex = this.cssRules.length;
 
 		this.cssRules.push(rules[0]);
+		this[PropertySymbol.ruleIndex] = null;
 
 		return newIndex;
 	}
@@ -103,6 +106,7 @@ export default class CSSStyleSheet {
 			);
 		}
 		this.cssRules.splice(index, 1);
+		this[PropertySymbol.ruleIndex] = null;
 	}
 
 	/**
@@ -136,6 +140,7 @@ export default class CSSStyleSheet {
 		if (this.#currentText !== text) {
 			this.#currentText = text;
 			(<CSSRule[]>this.cssRules) = new CSSParser(this).parseFromString(text);
+			this[PropertySymbol.ruleIndex] = null;
 		}
 	}
 }

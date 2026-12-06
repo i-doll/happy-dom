@@ -2498,5 +2498,77 @@ describe('QuerySelector', () => {
 			expect(shadowSpan?.matches(':host .shadow-span')).toBe(true);
 			expect(shadowSpan?.matches(':host([my-attr=value]) .shadow-span')).toBe(true);
 		});
+
+		it('Invalidates detached matches() caches when detached ancestors, siblings, or reparented roots mutate', () => {
+			const root = document.createElement('div');
+			const prev = document.createElement('div');
+			const child = document.createElement('div');
+			const leaf = document.createElement('span');
+			child.appendChild(leaf);
+			root.appendChild(prev);
+			root.appendChild(child);
+
+			expect(child.matches('.active > div')).toBe(false);
+			expect(leaf.matches('.active span')).toBe(false);
+			expect(child.matches('.prev + div')).toBe(false);
+
+			root.className = 'active';
+
+			expect(child.matches('.active > div')).toBe(true);
+			expect(leaf.matches('.active span')).toBe(true);
+
+			prev.className = 'prev';
+
+			expect(child.matches('.prev + div')).toBe(true);
+
+			// Reparenting into a fresh detached ancestor also invalidates cached results.
+			const outer = document.createElement('section');
+			outer.className = 'outer';
+			expect(child.matches('.outer .active > div')).toBe(false);
+
+			outer.appendChild(root);
+
+			expect(child.matches('.outer .active > div')).toBe(true);
+		});
+
+		it('Excludes pseudo-elements from specialized querySelectorAll and querySelector fast paths', () => {
+			document.body.innerHTML = '<div class="x y" data-a="1"><span class="x">hello</span></div>';
+
+			expect(document.querySelectorAll('div::before').length).toBe(0);
+			expect(document.querySelectorAll('*::after').length).toBe(0);
+			expect(document.querySelectorAll('.x::before').length).toBe(0);
+			expect(document.querySelectorAll('.x.y::before').length).toBe(0);
+			expect(document.querySelectorAll('[data-a="1"]::after').length).toBe(0);
+			expect(document.querySelectorAll('.x > span::before').length).toBe(0);
+			expect(document.querySelectorAll('div[data-a="1"] > span::after').length).toBe(0);
+			expect(document.querySelectorAll('div[data-a="1"]::before > span').length).toBe(0);
+			expect(document.querySelector('.x::before')).toBe(null);
+			expect(document.querySelector('[data-a="1"] .x::before')).toBe(null);
+			expect(document.querySelector('[data-a="1"]::before .x')).toBe(null);
+		});
+
+		it('Matches SVG tag names in child-combinator and descendant fast paths', () => {
+			document.body.innerHTML =
+				'<svg data-svg="1"><g class="x" data-g="1"><rect class="r"></rect></g></svg>';
+			const rect = document.querySelector('rect');
+
+			expect(rect).not.toBe(null);
+			expect(Array.from(document.querySelectorAll('.x > rect'))).toEqual([rect]);
+			expect(Array.from(document.querySelectorAll('g.x > rect'))).toEqual([rect]);
+			expect(Array.from(document.querySelectorAll('g[data-g="1"] > rect'))).toEqual([rect]);
+			expect(document.querySelector('g[data-g="1"] .r')).toBe(rect);
+			expect(document.querySelector('svg[data-svg="1"] rect')).toBe(rect);
+		});
+
+		it('Matches children of nested attribute-matching parents in child-combinator fast paths', () => {
+			document.body.innerHTML =
+				'<div data-x id="a"><div data-x id="b"><span id="c"></span></div></div>';
+			const b = document.getElementById('b');
+			const c = document.getElementById('c');
+
+			expect(Array.from(document.querySelectorAll('[data-x] > span'))).toEqual([c]);
+			expect(Array.from(document.querySelectorAll('[data-x] > div'))).toEqual([b]);
+			expect(Array.from(document.querySelectorAll('[data-x] > *'))).toEqual([b, c]);
+		});
 	});
 });

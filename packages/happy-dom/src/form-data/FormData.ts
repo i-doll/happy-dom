@@ -66,15 +66,17 @@ export default class FormData implements Iterable<[string, string | File]> {
 						}
 
 						switch ((<HTMLInputElement>item).type) {
-							case 'file':
-								if ((<HTMLInputElement>item)[PropertySymbol.files].length === 0) {
+							case 'file': {
+								const files = (<HTMLInputElement>item)[PropertySymbol.files];
+								if (!files || files.length === 0) {
 									this.append(name, new File([], '', { type: 'application/octet-stream' }));
 								} else {
-									for (const file of (<HTMLInputElement>item)[PropertySymbol.files]) {
+									for (const file of files) {
 										this.append(name, file);
 									}
 								}
 								break;
+							}
 							case 'checkbox':
 							case 'radio':
 								if ((<HTMLInputElement>item).checked) {

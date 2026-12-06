@@ -14,6 +14,7 @@ import PreloadUtility from '../../fetch/preload/PreloadUtility.js';
 import PreloadEntry from '../../fetch/preload/PreloadEntry.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
 import type IResourceFetchResponse from '../../fetch/types/IResourceFetchResponse.js';
+import type Node from '../node/Node.js';
 
 /**
  * HTML Link Element.
@@ -27,6 +28,7 @@ export default class HTMLLinkElement extends HTMLElement {
 	public [PropertySymbol.disableEvaluation] = false;
 	public [PropertySymbol.relList]: DOMTokenList | null = null;
 	#loadedStyleSheetURL: string | null = null;
+	#styleRoot: Node | null = null;
 
 	// Events
 
@@ -242,6 +244,15 @@ export default class HTMLLinkElement extends HTMLElement {
 	public override [PropertySymbol.connectedToDocument](): void {
 		super[PropertySymbol.connectedToDocument]();
 
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		if (this.#styleRoot && this.#styleRoot !== root) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+		}
+		this.#styleRoot = root || null;
+		if (root) {
+			(root[PropertySymbol.styleElements] ??= new Set()).add(this);
+		}
+
 		const rel = this.getAttribute('rel');
 		const href = this.getAttribute('href');
 
@@ -272,7 +283,22 @@ export default class HTMLLinkElement extends HTMLElement {
 	 */
 	public override [PropertySymbol.disconnectedFromDocument](): void {
 		super[PropertySymbol.disconnectedFromDocument]();
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
+	}
+
+	/**
+	 * @override
+	 */
+	public override [PropertySymbol.destroy](): void {
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
+		super[PropertySymbol.destroy]();
 	}
 
 	/**

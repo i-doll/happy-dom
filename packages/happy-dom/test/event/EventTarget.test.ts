@@ -365,5 +365,26 @@ describe('EventTarget', () => {
 
 			expect(called).toBe(true);
 		});
+
+		it('Preserves capturing listeners when moving an element between windows.', () => {
+			const otherWindow = new Window();
+			const parent = otherWindow.document.createElement('div');
+			const child = otherWindow.document.createElement('span');
+			parent.appendChild(child);
+
+			let captured = false;
+			parent.addEventListener(
+				'click',
+				() => {
+					captured = true;
+				},
+				true
+			);
+
+			window.document.body.appendChild(parent);
+			child.dispatchEvent(new Event('click', { bubbles: true }));
+
+			expect(captured).toBe(true);
+		});
 	});
 });

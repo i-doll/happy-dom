@@ -274,6 +274,21 @@ describe('DetachedWindowAPI', () => {
 				}, 100);
 			});
 		});
+
+		it('Drains chained microtasks before resolving an idle abort.', async () => {
+			let callbackRan = false;
+			Promise.resolve().then(() =>
+				Promise.resolve().then(() => {
+					window.setTimeout(() => {
+						callbackRan = true;
+					}, 20);
+				})
+			);
+
+			await window.happyDOM?.abort();
+
+			expect(callbackRan).toBe(true);
+		});
 	});
 
 	describe('cancelAsync', () => {

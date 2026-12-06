@@ -14,6 +14,11 @@ export default class CSSStyleRule extends CSSGroupingRule {
 	public [PropertySymbol.styleMap]: StylePropertyMap | null = null;
 	public [PropertySymbol.selectorText] = '';
 	public [PropertySymbol.cssText] = '';
+	public [PropertySymbol.parsedDeclarations]: {
+		cssText: string;
+		rules: Array<{ name: string; value: string; important: boolean }>;
+		variables: { [k: string]: string };
+	} | null = null;
 	#style: CSSStyleDeclaration | null = null;
 
 	/**

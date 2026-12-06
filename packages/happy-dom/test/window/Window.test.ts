@@ -13,6 +13,7 @@ import DetachedWindowAPI from '../../src/window/DetachedWindowAPI.js';
 import '../types.d.js';
 import BrowserErrorCaptureEnum from '../../src/browser/enums/BrowserErrorCaptureEnum.js';
 import * as PropertySymbol from '../../src/PropertySymbol.js';
+import VM from 'vm';
 
 const PLATFORM =
 	'X11; ' +
@@ -368,9 +369,19 @@ describe('Window', () => {
 			expect(newWindow2.document.body.innerHTML).toBe('Test');
 		});
 	});
+	describe('VM context', () => {
+		it('Is immediately a valid Node VM context upon construction.', async () => {
+			const freshWindow = new Window();
+			expect(VM.isContext(freshWindow)).toBe(true);
+			expect(VM.runInContext('document.createElement("div").tagName', freshWindow)).toBe('DIV');
+			await freshWindow.happyDOM.close();
+		});
+	});
+
 	describe('Object.getOwnPropertyNames()', () => {
 		it('Returns property names for Vitest.', () => {
 			const expected = [
+				'document',
 				'location',
 				'history',
 				'navigator',
@@ -387,7 +398,33 @@ describe('Window', () => {
 				'innerHeight',
 				'outerWidth',
 				'outerHeight',
-				'devicePixelRatio'
+				'devicePixelRatio',
+				'IntersectionObserver',
+				'ResizeObserver',
+				'MutationObserver',
+				'DOMParser',
+				'Document',
+				'HTMLDocument',
+				'DocumentFragment',
+				'Node',
+				'Element',
+				'HTMLElement',
+				'HTMLDivElement',
+				'NodeFilter',
+				'Event',
+				'CustomEvent',
+				'MouseEvent',
+				'Request',
+				'Response',
+				'Headers',
+				'AbortController',
+				'URL',
+				'FormData',
+				'getComputedStyle',
+				'matchMedia',
+				'requestAnimationFrame',
+				'addEventListener',
+				'onclick'
 			];
 			const included: string[] = [];
 			const propertyNames = Object.getOwnPropertyNames(window);
@@ -398,6 +435,11 @@ describe('Window', () => {
 			}
 
 			expect(included).toEqual(expected);
+			expect(window.document).toBeDefined();
+			expect(typeof window.IntersectionObserver).toBe('function');
+			expect(typeof window.MutationObserver).toBe('function');
+			expect(typeof window.DOMParser).toBe('function');
+			expect(typeof window.getComputedStyle).toBe('function');
 		});
 	});
 });

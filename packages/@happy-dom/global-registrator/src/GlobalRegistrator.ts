@@ -41,8 +41,33 @@ export default class GlobalRegistrator {
 
 		this.#registered = {};
 
-		// Define properties on the global object
+		// Define properties on the global object (own properties + BrowserWindow prototype getters/setters, excluding GlobalWindow.prototype overrides)
 		const propertyDescriptors = Object.getOwnPropertyDescriptors(window);
+		const globalWindowProto = Object.getPrototypeOf(window);
+		const proto = Object.getPrototypeOf(Object.getPrototypeOf(globalWindowProto));
+		if (proto) {
+			const protoDescriptors = Object.getOwnPropertyDescriptors(proto);
+			for (const key of Object.keys(protoDescriptors)) {
+				if (
+					!(key in propertyDescriptors) &&
+					!Object.prototype.hasOwnProperty.call(globalWindowProto, key) &&
+					(protoDescriptors[key].get ||
+						protoDescriptors[key].set ||
+						protoDescriptors[key].enumerable)
+				) {
+					const desc = protoDescriptors[key];
+					if (desc.get || desc.set) {
+						propertyDescriptors[key] = {
+							...desc,
+							get: desc.get ? desc.get.bind(window) : undefined,
+							set: desc.set ? desc.set.bind(window) : undefined
+						};
+					} else {
+						propertyDescriptors[key] = desc;
+					}
+				}
+			}
+		}
 
 		for (const key of Object.keys(propertyDescriptors)) {
 			if (!IGNORE_LIST.includes(key)) {
@@ -61,10 +86,23 @@ export default class GlobalRegistrator {
 						windowPropertyDescriptor.value = globalThis;
 					}
 
-					Object.defineProperty(globalThis, key, {
-						...windowPropertyDescriptor,
-						configurable: true
-					});
+					if (windowPropertyDescriptor.get || windowPropertyDescriptor.set) {
+						Object.defineProperty(globalThis, key, {
+							...windowPropertyDescriptor,
+							get: windowPropertyDescriptor.get
+								? windowPropertyDescriptor.get.bind(window)
+								: undefined,
+							set: windowPropertyDescriptor.set
+								? windowPropertyDescriptor.set.bind(window)
+								: undefined,
+							configurable: true
+						});
+					} else {
+						Object.defineProperty(globalThis, key, {
+							...windowPropertyDescriptor,
+							configurable: true
+						});
+					}
 				}
 			}
 		}

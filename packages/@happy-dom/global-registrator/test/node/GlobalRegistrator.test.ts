@@ -112,6 +112,18 @@ describe('GlobalRegistrator', () => {
 
 			GlobalRegistrator.unregister();
 		});
+
+		it('Invokes capturing event listeners registered on window when dispatching on DOM nodes', () => {
+			GlobalRegistrator.register();
+
+			let called = 0;
+			globalThis.window.addEventListener('test', () => called++, true);
+			globalThis.document.body.dispatchEvent(new globalThis.Event('test'));
+
+			assert.strictEqual(called, 1);
+
+			GlobalRegistrator.unregister();
+		});
 	});
 
 	describe('unregister()', () => {

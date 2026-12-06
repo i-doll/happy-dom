@@ -17,25 +17,25 @@ export default class Event {
 	public static AT_TARGET = EventPhaseEnum.atTarget;
 	public static BUBBLING_PHASE = EventPhaseEnum.bubbling;
 
-	public NONE = Event.NONE;
-	public CAPTURING_PHASE = Event.CAPTURING_PHASE;
-	public AT_TARGET = Event.AT_TARGET;
-	public BUBBLING_PHASE = Event.BUBBLING_PHASE;
+	public declare NONE: EventPhaseEnum;
+	public declare CAPTURING_PHASE: EventPhaseEnum;
+	public declare AT_TARGET: EventPhaseEnum;
+	public declare BUBBLING_PHASE: EventPhaseEnum;
 
-	public [PropertySymbol.composed] = false;
-	public [PropertySymbol.bubbles] = false;
-	public [PropertySymbol.cancelable] = false;
-	public [PropertySymbol.defaultPrevented] = false;
+	public declare [PropertySymbol.composed]: boolean;
+	public declare [PropertySymbol.bubbles]: boolean;
+	public declare [PropertySymbol.cancelable]: boolean;
+	public declare [PropertySymbol.defaultPrevented]: boolean;
 	public [PropertySymbol.eventPhase] = EventPhaseEnum.none;
 	public [PropertySymbol.timeStamp] = performance.now();
 	public [PropertySymbol.type]: string;
 
 	public [PropertySymbol.dispatching] = false;
-	public [PropertySymbol.immediatePropagationStopped] = false;
-	public [PropertySymbol.propagationStopped] = false;
+	public declare [PropertySymbol.immediatePropagationStopped]: boolean;
+	public declare [PropertySymbol.propagationStopped]: boolean;
 	public [PropertySymbol.target]: EventTarget | null = null;
 	public [PropertySymbol.currentTarget]: EventTarget | null = null;
-	public [PropertySymbol.isInPassiveEventListener] = false;
+	public declare [PropertySymbol.isInPassiveEventListener]: boolean;
 
 	/**
 	 * Constructor.
@@ -45,9 +45,17 @@ export default class Event {
 	 */
 	constructor(type: string, eventInit: IEventInit | null = null) {
 		this[PropertySymbol.type] = type;
-		this[PropertySymbol.bubbles] = eventInit?.bubbles ?? false;
-		this[PropertySymbol.cancelable] = eventInit?.cancelable ?? false;
-		this[PropertySymbol.composed] = eventInit?.composed ?? false;
+		if (eventInit) {
+			if (eventInit.bubbles) {
+				this[PropertySymbol.bubbles] = true;
+			}
+			if (eventInit.cancelable) {
+				this[PropertySymbol.cancelable] = true;
+			}
+			if (eventInit.composed) {
+				this[PropertySymbol.composed] = true;
+			}
+		}
 	}
 
 	/**
@@ -150,7 +158,7 @@ export default class Event {
 			return [];
 		}
 
-		const composedPath = [];
+		const composedPath: EventTarget[] = [];
 		let eventTarget: Node | ShadowRoot | BrowserWindow | null = <Node | ShadowRoot>(
 			this[PropertySymbol.target]
 		);
@@ -158,14 +166,15 @@ export default class Event {
 		while (eventTarget) {
 			composedPath.push(eventTarget);
 
-			if ((<Node>(<unknown>eventTarget)).parentNode) {
-				eventTarget = (<Node>(<unknown>eventTarget)).parentNode!;
+			const parent: Node | null = (<Node>(<unknown>eventTarget))[PropertySymbol.parentNode];
+			if (parent) {
+				eventTarget = parent;
 			} else if (
 				this[PropertySymbol.composed] &&
 				(<Node>eventTarget)[PropertySymbol.nodeType] === NodeTypeEnum.documentFragmentNode &&
-				(<ShadowRoot>eventTarget).host
+				(<ShadowRoot>eventTarget)[PropertySymbol.host]
 			) {
-				eventTarget = (<ShadowRoot>eventTarget).host;
+				eventTarget = (<ShadowRoot>eventTarget)[PropertySymbol.host];
 			} else if (
 				(<Node>eventTarget)[PropertySymbol.nodeType] === NodeTypeEnum.documentNode &&
 				// The "load" event is a special case. It should not bubble up to the window.
@@ -220,3 +229,15 @@ export default class Event {
 		this[PropertySymbol.propagationStopped] = true;
 	}
 }
+
+Event.prototype.NONE = Event.NONE;
+Event.prototype.CAPTURING_PHASE = Event.CAPTURING_PHASE;
+Event.prototype.AT_TARGET = Event.AT_TARGET;
+Event.prototype.BUBBLING_PHASE = Event.BUBBLING_PHASE;
+Event.prototype[PropertySymbol.composed] = false;
+Event.prototype[PropertySymbol.bubbles] = false;
+Event.prototype[PropertySymbol.cancelable] = false;
+Event.prototype[PropertySymbol.defaultPrevented] = false;
+Event.prototype[PropertySymbol.immediatePropagationStopped] = false;
+Event.prototype[PropertySymbol.propagationStopped] = false;
+Event.prototype[PropertySymbol.isInPassiveEventListener] = false;

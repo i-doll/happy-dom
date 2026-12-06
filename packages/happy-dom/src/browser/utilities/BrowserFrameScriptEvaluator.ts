@@ -3,6 +3,7 @@ import ECMAScriptModule from '../../module/ECMAScriptModule.js';
 import JSONModule from '../../module/JSONModule.js';
 import ModuleFactory from '../../module/ModuleFactory.js';
 import type IBrowserFrame from '../types/IBrowserFrame.js';
+import * as PropertySymbol from '../../PropertySymbol.js';
 import { Script } from 'vm';
 
 /**
@@ -20,6 +21,7 @@ export default class BrowserFrameScriptEvaluator {
 		if (!frame.window) {
 			throw new Error('The frame has been destroyed, the "window" property is not set.');
 		}
+		frame.window[PropertySymbol.ensureVMContext]();
 		script = typeof script === 'string' ? new Script(script) : script;
 		return script.runInContext(frame.window);
 	}

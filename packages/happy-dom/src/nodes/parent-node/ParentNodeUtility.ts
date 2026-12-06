@@ -277,10 +277,14 @@ export default class ParentNodeUtility {
 
 		if (parentNode[PropertySymbol.nodeType] === Node.DOCUMENT_NODE) {
 			const entry = (<Document>parentNode)[PropertySymbol.elementIdMap].get(id);
-			if (entry && entry.elements.length > 0) {
-				return entry.elements[0];
+			if (!entry) {
+				return null;
 			}
-			return null;
+			if ((<Element>entry)[PropertySymbol.nodeType] !== undefined) {
+				return <Element>entry;
+			}
+			const bucket = <{ elements: Element[] }>entry;
+			return bucket.elements.length > 0 ? bucket.elements[0] : null;
 		}
 
 		const find = (

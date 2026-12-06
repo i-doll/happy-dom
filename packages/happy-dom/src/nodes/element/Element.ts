@@ -1,5 +1,7 @@
 import Node from '../node/Node.js';
+import EventTarget from '../../event/EventTarget.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
+import StringUtility from '../../utilities/StringUtility.js';
 import type ShadowRoot from '../shadow-root/ShadowRoot.js';
 import DOMRect from '../../dom/DOMRect.js';
 import DOMTokenList from '../../dom/DOMTokenList.js';
@@ -41,6 +43,8 @@ import type {
 
 type InsertAdjacentPosition = 'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend';
 
+const SET_ATTRIBUTE_VALIDATION_OPTIONS = { method: 'setAttribute', instance: 'Element' };
+
 /**
  * Element.
  */
@@ -63,19 +67,20 @@ export default class Element
 	public declare [PropertySymbol.scrollWidth]: number;
 	public declare [PropertySymbol.scrollTop]: number;
 	public declare [PropertySymbol.scrollLeft]: number;
-	public declare [PropertySymbol.attributes]: NamedNodeMap;
+	public declare [PropertySymbol.attributesMap]: NamedNodeMap | null;
 	public declare [PropertySymbol.attributesProxy]: NamedNodeMap | null;
 	public declare [PropertySymbol.children]: HTMLCollection<Element> | null;
 	public declare [PropertySymbol.computedStyle]: CSSStyleDeclaration | null;
-	public declare [PropertySymbol.pointerCaptures]: Set<number>;
-	public declare [PropertySymbol.propertyEventListeners]: Map<
-		string,
-		((event: Event) => void) | null
-	>;
+	public declare [PropertySymbol.pointerCaptures]: Set<number> | null;
+	public declare [PropertySymbol.hasEventAttributes]: boolean;
 	public declare [PropertySymbol.tagName]: string | null;
 	public declare [PropertySymbol.localName]: string | null;
 	public declare [PropertySymbol.namespaceURI]: string | null;
-	public declare [PropertySymbol.animations]: Animation[];
+	public declare [PropertySymbol.animations]: Animation[] | null;
+	public declare [PropertySymbol.propertyEventListenersMap]: Map<
+		string,
+		((event: Event) => void) | null
+	> | null;
 
 	/**
 	 * Constructor.
@@ -88,41 +93,40 @@ export default class Element
 		// constructor runs with `this` = the existing element (same mechanism real browsers use)
 		//
 		// It's also important to not initialize properties
-		if ((<typeof Element>this.constructor)[PropertySymbol.customElementUpgradeTarget]) {
+		if (
+			EventTarget.isUpgrading &&
+			(<typeof Element>this.constructor)[PropertySymbol.customElementUpgradeTarget]
+		) {
 			return <Element>(<typeof Element>this.constructor)[PropertySymbol.customElementUpgradeTarget];
 		}
 
-		this[PropertySymbol.classList] = null;
-		this[PropertySymbol.isValue] = null;
-		this[PropertySymbol.nodeType] = NodeTypeEnum.elementNode;
-		this[PropertySymbol.prefix] = null;
-		this[PropertySymbol.shadowRoot] = null;
-		this[PropertySymbol.scrollHeight] = 0;
-		this[PropertySymbol.scrollWidth] = 0;
-		this[PropertySymbol.scrollTop] = 0;
-		this[PropertySymbol.scrollLeft] = 0;
-		this[PropertySymbol.attributes] = new NamedNodeMap(this);
-		this[PropertySymbol.attributesProxy] = null;
-		this[PropertySymbol.children] = null;
-		this[PropertySymbol.computedStyle] = null;
-		this[PropertySymbol.pointerCaptures] = new Set();
-		this[PropertySymbol.propertyEventListeners] = new Map();
-		this[PropertySymbol.animations] = [];
-
 		// CustomElementRegistry will populate the properties upon calling "CustomElementRegistry.define()".
 		// Elements that can be constructed with the "new" keyword (without using "Document.createElement()") will also populate the properties.
+	}
 
-		if (!this[PropertySymbol.tagName]) {
-			this[PropertySymbol.tagName] = null;
-		}
+	/**
+	 * Returns attributes NamedNodeMap (lazily initialized).
+	 */
+	public get [PropertySymbol.attributes](): NamedNodeMap {
+		return (this[PropertySymbol.attributesMap] ??= new NamedNodeMap(this));
+	}
 
-		if (!this[PropertySymbol.localName]) {
-			this[PropertySymbol.localName] = null;
-		}
+	/**
+	 * Sets attributes NamedNodeMap.
+	 */
+	public set [PropertySymbol.attributes](value: NamedNodeMap) {
+		this[PropertySymbol.attributesMap] = value;
+	}
 
-		if (!this[PropertySymbol.namespaceURI]) {
-			this[PropertySymbol.namespaceURI] = null;
-		}
+	/**
+	 * Returns property event listeners map (lazily initialized).
+	 */
+	public get [PropertySymbol.propertyEventListeners](): Map<
+		string,
+		((event: Event) => void) | null
+	> {
+		this[PropertySymbol.hasEventAttributes] = true;
+		return (this[PropertySymbol.propertyEventListenersMap] ??= new Map());
 	}
 
 	// Events
@@ -289,10 +293,9 @@ export default class Element
 	 */
 	public get children(): HTMLCollection<Element> {
 		if (!this[PropertySymbol.children]) {
-			const elements = this[PropertySymbol.elementArray];
 			this[PropertySymbol.children] = new HTMLCollection<Element>(
 				PropertySymbol.illegalConstructor,
-				() => elements
+				() => this[PropertySymbol.elementArray]
 			);
 		}
 		return this[PropertySymbol.children];
@@ -438,6 +441,39 @@ export default class Element
 	 */
 	public set textContent(textContent: string) {
 		const childNodes = this[PropertySymbol.nodeArray];
+		if (
+			childNodes.length === 0 &&
+			textContent &&
+			!this[PropertySymbol.isConnected] &&
+			!this[PropertySymbol.styleNode] &&
+			!this[PropertySymbol.textAreaNode] &&
+			!this[PropertySymbol.formNode] &&
+			!this[PropertySymbol.selectNode] &&
+			!this[PropertySymbol.shadowRoot] &&
+			!this[PropertySymbol.proxy] &&
+			this[PropertySymbol.mutationListeners].length === 0 &&
+			this[PropertySymbol.appendChild] === Node.prototype[PropertySymbol.appendChild]
+		) {
+			const textNode = this[PropertySymbol.ownerDocument].createTextNode(textContent);
+			textNode[PropertySymbol.parentNode] = this;
+			if (this[PropertySymbol.rootNode] !== null) {
+				textNode[PropertySymbol.rootNode] = this[PropertySymbol.rootNode];
+			}
+			if (this[PropertySymbol.childNodes] !== null) {
+				childNodes.push(textNode);
+			} else {
+				this[PropertySymbol.nodeArray] = [textNode];
+			}
+			if (
+				this[PropertySymbol.parentNode] !== null ||
+				this[PropertySymbol.cacheData] !== null ||
+				this[PropertySymbol.affectsCacheList] !== null ||
+				this[PropertySymbol.computedStyleCache] !== null
+			) {
+				this[PropertySymbol.clearCache]();
+			}
+			return;
+		}
 		while (childNodes.length) {
 			this.removeChild(childNodes[0]);
 		}
@@ -600,10 +636,28 @@ export default class Element
 			clone[PropertySymbol.shadowRoot][PropertySymbol.host] = clone;
 		}
 
-		clone[PropertySymbol.attributes] = new NamedNodeMap(clone);
-
-		for (const attr of this[PropertySymbol.attributes][PropertySymbol.items].values()) {
-			clone[PropertySymbol.attributes].setNamedItem(attr.cloneNode(deep));
+		const srcAttrs = this[PropertySymbol.attributesMap];
+		const srcItems = srcAttrs ? srcAttrs[PropertySymbol.attrItems] : null;
+		if (srcItems && srcItems.size > 0) {
+			const cloneAttrs = new NamedNodeMap(clone);
+			clone[PropertySymbol.attributesMap] = cloneAttrs;
+			if (!srcAttrs![PropertySymbol.attrHasNamespaced]) {
+				const dstItems = new Map<string, string | Attr>();
+				cloneAttrs[PropertySymbol.attrItems] = dstItems;
+				for (const [key, entry] of srcItems) {
+					dstItems.set(
+						key,
+						typeof entry === 'string' ? entry : (entry[PropertySymbol.value] ?? '')
+					);
+					if (key.charCodeAt(0) === 111 && key.charCodeAt(1) === 110) {
+						clone[PropertySymbol.hasEventAttributes] = true;
+					}
+				}
+			} else {
+				for (const attr of srcAttrs![PropertySymbol.items].values()) {
+					cloneAttrs.setNamedItem(attr.cloneNode(deep));
+				}
+			}
 		}
 
 		return <Element>clone;
@@ -735,19 +789,206 @@ export default class Element
 	 * @param value Value.
 	 */
 	public setAttribute(name: string, value: string): void {
-		AttributeUtility.validateAttributeName(
-			name,
-			this[PropertySymbol.ownerDocument][PropertySymbol.contentType],
-			{ method: 'setAttribute', instance: 'Element' }
-		);
-		name = String(name);
-
+		const contentType = this[PropertySymbol.ownerDocument][PropertySymbol.contentType];
 		const namespaceURI = this[PropertySymbol.namespaceURI];
 
+		// Single-pass fast path for standard lowercase ASCII HTML attribute names (no ':', no uppercase, valid)
+		if (
+			typeof name === 'string' &&
+			name.length > 0 &&
+			namespaceURI === NamespaceURI.html &&
+			contentType === 'text/html'
+		) {
+			let fastValid = true;
+			const nLen = name.length;
+			for (let i = 0; i < nLen; i++) {
+				const c = name.charCodeAt(i);
+				// Fast accept: a-z (97-122), '-' (45), '_' (95), 0-9 (48-57 after first char)
+				if ((c >= 97 && c <= 122) || c === 45 || c === 95 || (i > 0 && c >= 48 && c <= 57)) {
+					continue;
+				}
+				fastValid = false;
+				break;
+			}
+			if (fastValid) {
+				const attrs = this[PropertySymbol.attributes];
+				const onSet = this[PropertySymbol.onSetAttribute];
+				if (
+					!attrs[PropertySymbol.attrHasNamespaced] &&
+					!this.attributeChangedCallback &&
+					(onSet ===
+						this[PropertySymbol.window].HTMLElement.prototype[PropertySymbol.onSetAttribute] ||
+						onSet === Element.prototype[PropertySymbol.onSetAttribute])
+				) {
+					const strValue = typeof value === 'string' ? value : String(value);
+					let items = attrs[PropertySymbol.attrItems];
+					let oldValue: string | null = null;
+					if (!items) {
+						items = new Map();
+						attrs[PropertySymbol.attrItems] = items;
+						items.set(name, strValue);
+					} else {
+						const existing = items.get(name);
+						if (existing !== undefined) {
+							if (typeof existing === 'string') {
+								oldValue = existing;
+								items.set(name, strValue);
+							} else {
+								oldValue = existing[PropertySymbol.value];
+								existing[PropertySymbol.value] = strValue;
+							}
+						} else {
+							items.set(name, strValue);
+						}
+					}
+
+					if (
+						name === 'slot' &&
+						this[PropertySymbol.parentNode] &&
+						(<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]
+					) {
+						const shadowRoot = (<Element>this[PropertySymbol.parentNode])[
+							PropertySymbol.shadowRoot
+						];
+						if (shadowRoot && strValue !== oldValue) {
+							const prevSlot =
+								oldValue !== null
+									? shadowRoot.querySelector(`slot[name="${oldValue}"]`)
+									: shadowRoot.querySelector('slot:not([name])');
+							if (prevSlot) {
+								prevSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+							}
+							const nextSlot = shadowRoot.querySelector(`slot[name="${strValue}"]`);
+							if (nextSlot) {
+								nextSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+							}
+						}
+					} else if (name.charCodeAt(0) === 111 && name.charCodeAt(1) === 110) {
+						this[PropertySymbol.hasEventAttributes] = true;
+						if (
+							this[PropertySymbol.propertyEventListenersMap] &&
+							this[<'constructor'>name] !== undefined
+						) {
+							this[PropertySymbol.propertyEventListenersMap].delete(name);
+						}
+					} else if (name === 'id' && this[PropertySymbol.isConnected]) {
+						if (oldValue) {
+							this[PropertySymbol.removeIdentifierFromWindow](oldValue);
+						}
+						this[PropertySymbol.addIdentifierToWindow](strValue);
+					}
+
+					if (this[PropertySymbol.mutationListeners].length) {
+						this[PropertySymbol.reportMutation](
+							new MutationRecord({
+								type: MutationTypeEnum.attributes,
+								target: this,
+								attributeName: name,
+								oldValue
+							})
+						);
+					} else if (
+						this[PropertySymbol.parentNode] !== null ||
+						this[PropertySymbol.cacheData] !== null ||
+						this[PropertySymbol.affectsCacheList] !== null ||
+						this[PropertySymbol.computedStyleCache] !== null
+					) {
+						this[PropertySymbol.clearCache]();
+					}
+					return;
+				}
+			}
+		}
+
+		AttributeUtility.validateAttributeName(name, contentType, SET_ATTRIBUTE_VALIDATION_OPTIONS);
+		if (typeof name !== 'string') {
+			name = String(name);
+		}
+
 		if (namespaceURI === NamespaceURI.html) {
+			const attrs = this[PropertySymbol.attributes];
+			const lowerName = contentType === 'text/html' ? StringUtility.asciiLowerCase(name) : name;
+			const onSet = this[PropertySymbol.onSetAttribute];
+			if (
+				!attrs[PropertySymbol.attrHasNamespaced] &&
+				lowerName.indexOf(':') === -1 &&
+				!this.attributeChangedCallback &&
+				(onSet ===
+					this[PropertySymbol.window].HTMLElement.prototype[PropertySymbol.onSetAttribute] ||
+					onSet === Element.prototype[PropertySymbol.onSetAttribute])
+			) {
+				const strValue = typeof value === 'string' ? value : String(value);
+				let items = attrs[PropertySymbol.attrItems];
+				if (!items) {
+					items = new Map();
+					attrs[PropertySymbol.attrItems] = items;
+				}
+				const existing = items.get(lowerName);
+				let oldValue: string | null = null;
+				if (existing !== undefined) {
+					if (typeof existing === 'string') {
+						oldValue = existing;
+						items.set(lowerName, strValue);
+					} else {
+						oldValue = existing[PropertySymbol.value];
+						existing[PropertySymbol.value] = strValue;
+					}
+				} else {
+					items.set(lowerName, strValue);
+				}
+
+				if (
+					lowerName === 'slot' &&
+					this[PropertySymbol.parentNode] &&
+					(<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]
+				) {
+					const shadowRoot = (<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot];
+					if (shadowRoot && strValue !== oldValue) {
+						const prevSlot =
+							oldValue !== null
+								? shadowRoot.querySelector(`slot[name="${oldValue}"]`)
+								: shadowRoot.querySelector('slot:not([name])');
+						if (prevSlot) {
+							prevSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+						}
+						const nextSlot = shadowRoot.querySelector(`slot[name="${strValue}"]`);
+						if (nextSlot) {
+							nextSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+						}
+					}
+				} else if (lowerName.charCodeAt(0) === 111 && lowerName.charCodeAt(1) === 110) {
+					this[PropertySymbol.hasEventAttributes] = true;
+					if (
+						this[PropertySymbol.propertyEventListenersMap] &&
+						this[<'constructor'>lowerName] !== undefined
+					) {
+						this[PropertySymbol.propertyEventListenersMap].delete(lowerName);
+					}
+				} else if (lowerName === 'id' && this[PropertySymbol.isConnected]) {
+					if (oldValue) {
+						this[PropertySymbol.removeIdentifierFromWindow](oldValue);
+					}
+					this[PropertySymbol.addIdentifierToWindow](strValue);
+				}
+
+				if (this[PropertySymbol.mutationListeners].length) {
+					this[PropertySymbol.reportMutation](
+						new MutationRecord({
+							type: MutationTypeEnum.attributes,
+							target: this,
+							attributeName: lowerName,
+							oldValue
+						})
+					);
+				} else {
+					this[PropertySymbol.clearCache]();
+				}
+				return;
+			}
+
 			const attribute = this[PropertySymbol.ownerDocument].createAttribute(name);
 			attribute[PropertySymbol.value] = String(value);
-			this[PropertySymbol.attributes][PropertySymbol.setNamedItem](attribute);
+			attrs[PropertySymbol.setNamedItem](attribute);
 		} else {
 			const nameParts = name.split(':');
 			let attributeNamespaceURI = null;
@@ -805,8 +1046,19 @@ export default class Element
 	 * @returns Attribute names.
 	 */
 	public getAttributeNames(): string[] {
-		const names = [];
-		for (const item of this[PropertySymbol.attributes][PropertySymbol.items].values()) {
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs === null) {
+			return [];
+		}
+		const items = attrs[PropertySymbol.attrItems];
+		if (!items || items.size === 0) {
+			return [];
+		}
+		if (!attrs[PropertySymbol.attrHasNamespaced]) {
+			return Array.from(items.keys());
+		}
+		const names: string[] = [];
+		for (const item of attrs[PropertySymbol.items].values()) {
 			names.push(item[PropertySymbol.name]!);
 		}
 		return names;
@@ -818,11 +1070,11 @@ export default class Element
 	 * @param name Name.
 	 */
 	public getAttribute(name: string): string | null {
-		const attribute = this[PropertySymbol.attributes].getNamedItem(name);
-		if (attribute) {
-			return attribute[PropertySymbol.value];
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs === null) {
+			return null;
 		}
-		return null;
+		return attrs[PropertySymbol.getAttributeValue](name);
 	}
 
 	/**
@@ -833,13 +1085,14 @@ export default class Element
 	 * @param force A boolean value to determine whether the attribute should be added or removed, no matter whether the attribute is present or not at the moment.
 	 */
 	public toggleAttribute(name: string, force?: boolean): boolean {
-		name = name.toLowerCase();
-		const attribute = this[PropertySymbol.attributes].getNamedItem(name);
-		if (attribute) {
+		name = StringUtility.asciiLowerCase(name);
+		const attrs = this[PropertySymbol.attributesMap];
+		const exists = attrs !== null && attrs[PropertySymbol.getAttributeValue](name) !== null;
+		if (exists) {
 			if (force === true) {
 				return true;
 			}
-			this[PropertySymbol.attributes][PropertySymbol.removeNamedItem](attribute);
+			this.removeAttribute(name);
 			return false;
 		}
 		if (force === false) {
@@ -856,7 +1109,11 @@ export default class Element
 	 * @param localName Local name.
 	 */
 	public getAttributeNS(namespace: string | null, localName: string): string | null {
-		const attribute = this.getAttributeNodeNS(namespace, localName);
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs === null) {
+			return null;
+		}
+		const attribute = attrs.getNamedItemNS(namespace, localName);
 		if (attribute) {
 			return attribute[PropertySymbol.value];
 		}
@@ -870,7 +1127,8 @@ export default class Element
 	 * @returns True if attribute exists, false otherwise.
 	 */
 	public hasAttribute(name: string): boolean {
-		return !!this.getAttributeNode(name);
+		const attrs = this[PropertySymbol.attributesMap];
+		return attrs !== null && attrs[PropertySymbol.getAttributeValue](name) !== null;
 	}
 
 	/**
@@ -881,7 +1139,8 @@ export default class Element
 	 * @returns True if attribute exists, false otherwise.
 	 */
 	public hasAttributeNS(namespace: string | null, localName: string): boolean {
-		return this[PropertySymbol.attributes].getNamedItemNS(namespace, localName) !== null;
+		const attrs = this[PropertySymbol.attributesMap];
+		return attrs !== null && attrs.getNamedItemNS(namespace, localName) !== null;
 	}
 
 	/**
@@ -890,7 +1149,8 @@ export default class Element
 	 * @returns "true" if the element has attributes.
 	 */
 	public hasAttributes(): boolean {
-		return this[PropertySymbol.attributes][PropertySymbol.items].size > 0;
+		const attrs = this[PropertySymbol.attributesMap];
+		return attrs !== null && attrs.length > 0;
 	}
 
 	/**
@@ -899,9 +1159,86 @@ export default class Element
 	 * @param name Name.
 	 */
 	public removeAttribute(name: string): void {
-		const item = this[PropertySymbol.attributes].getNamedItem(name);
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs === null) {
+			return;
+		}
+		const items = attrs[PropertySymbol.attrItems];
+		if (!items || items.size === 0) {
+			return;
+		}
+		const onRemove = this[PropertySymbol.onRemoveAttribute];
+		if (
+			!attrs[PropertySymbol.attrHasNamespaced] &&
+			!this.attributeChangedCallback &&
+			(onRemove ===
+				this[PropertySymbol.window].HTMLElement.prototype[PropertySymbol.onRemoveAttribute] ||
+				onRemove === Element.prototype[PropertySymbol.onRemoveAttribute])
+		) {
+			if (typeof name !== 'string') {
+				name = String(name);
+			}
+			let key = name;
+			let entry = items.get(key);
+			if (
+				entry === undefined &&
+				this[PropertySymbol.namespaceURI] === NamespaceURI.html &&
+				this[PropertySymbol.ownerDocument][PropertySymbol.contentType] === 'text/html'
+			) {
+				const lower = StringUtility.asciiLowerCase(name);
+				if (lower !== name) {
+					key = lower;
+					entry = items.get(lower);
+				}
+			}
+			if (entry === undefined) {
+				return;
+			}
+			let oldValue: string | null;
+			if (typeof entry === 'string') {
+				oldValue = entry;
+			} else {
+				entry[PropertySymbol.ownerElement] = null;
+				oldValue = entry[PropertySymbol.value];
+			}
+			items.delete(key);
+
+			if (
+				key === 'slot' &&
+				this[PropertySymbol.parentNode] &&
+				(<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]
+			) {
+				const shadowRoot = (<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]!;
+				const namedSlot = shadowRoot.querySelector(`slot[name="${oldValue}"]`);
+				const defaultSlot = shadowRoot.querySelector('slot:not([name])');
+				if (namedSlot) {
+					namedSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+				}
+				if (defaultSlot) {
+					defaultSlot.dispatchEvent(new Event('slotchange', { bubbles: true }));
+				}
+			} else if (key === 'id' && this[PropertySymbol.isConnected]) {
+				this[PropertySymbol.removeIdentifierFromWindow](oldValue);
+			}
+
+			if (this[PropertySymbol.mutationListeners].length) {
+				this[PropertySymbol.reportMutation](
+					new MutationRecord({
+						type: MutationTypeEnum.attributes,
+						target: this,
+						attributeName: key,
+						oldValue
+					})
+				);
+			} else {
+				this[PropertySymbol.clearCache]();
+			}
+			return;
+		}
+
+		const item = attrs.getNamedItem(name);
 		if (item) {
-			this[PropertySymbol.attributes][PropertySymbol.removeNamedItem](item);
+			attrs[PropertySymbol.removeNamedItem](item);
 		}
 	}
 
@@ -1021,7 +1358,7 @@ export default class Element
 	 * @param pointerId Pointer ID.
 	 */
 	public setPointerCapture(pointerId: number): void {
-		this[PropertySymbol.pointerCaptures].add(pointerId);
+		(this[PropertySymbol.pointerCaptures] ??= new Set()).add(pointerId);
 	}
 
 	/**
@@ -1032,7 +1369,7 @@ export default class Element
 	 * @returns Whether the element has pointer capture.
 	 */
 	public hasPointerCapture(pointerId: number): boolean {
-		return this[PropertySymbol.pointerCaptures].has(pointerId);
+		return this[PropertySymbol.pointerCaptures]?.has(pointerId) ?? false;
 	}
 
 	/**
@@ -1042,7 +1379,7 @@ export default class Element
 	 * @param pointerId Pointer ID.
 	 */
 	public releasePointerCapture(pointerId: number): void {
-		this[PropertySymbol.pointerCaptures].delete(pointerId);
+		this[PropertySymbol.pointerCaptures]?.delete(pointerId);
 	}
 
 	/**
@@ -1484,7 +1821,7 @@ export default class Element
 			effect,
 			this[PropertySymbol.ownerDocument].timeline
 		);
-		this[PropertySymbol.animations].push(animation);
+		(this[PropertySymbol.animations] ??= []).push(animation);
 		animation.play();
 		return animation;
 	}
@@ -1495,42 +1832,8 @@ export default class Element
 	 * @returns Animations.
 	 */
 	public getAnimations(): Animation[] {
-		return this[PropertySymbol.animations].filter((animation) => animation.playState !== 'idle');
-	}
-
-	/**
-	 * @override
-	 */
-	public override [PropertySymbol.appendChild](node: Node, disableValidations = false): Node {
-		const returnValue = super[PropertySymbol.appendChild](node, disableValidations);
-		this[PropertySymbol.onSlotChange](node);
-		return returnValue;
-	}
-
-	/**
-	 * @override
-	 */
-	public override [PropertySymbol.removeChild](node: Node): Node {
-		const returnValue = super[PropertySymbol.removeChild](node);
-		this[PropertySymbol.onSlotChange](node);
-		return returnValue;
-	}
-
-	/**
-	 * @override
-	 */
-	public override [PropertySymbol.insertBefore](
-		newNode: Node,
-		referenceNode: Node | null,
-		disableValidations = false
-	): Node {
-		const returnValue = super[PropertySymbol.insertBefore](
-			newNode,
-			referenceNode,
-			disableValidations
-		);
-		this[PropertySymbol.onSlotChange](newNode);
-		return returnValue;
+		const animations = this[PropertySymbol.animations];
+		return animations ? animations.filter((animation) => animation.playState !== 'idle') : [];
 	}
 
 	/**
@@ -1540,14 +1843,15 @@ export default class Element
 	 * @param replacedAttribute Replaced attribute.
 	 */
 	public [PropertySymbol.onSetAttribute](attribute: Attr, replacedAttribute: Attr | null): void {
-		if (!attribute[PropertySymbol.name]) {
+		const attrName = attribute[PropertySymbol.name];
+		if (!attrName) {
 			return;
 		}
 
 		const oldValue = replacedAttribute ? replacedAttribute[PropertySymbol.value] : null;
 
 		if (
-			attribute[PropertySymbol.name] === 'slot' &&
+			attrName === 'slot' &&
 			this[PropertySymbol.parentNode] &&
 			(<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]
 		) {
@@ -1577,29 +1881,35 @@ export default class Element
 			}
 		}
 
-		if (
-			this[<'constructor'>attribute[PropertySymbol.name]] !== undefined &&
-			attribute[PropertySymbol.name][0] === 'o' &&
-			attribute[PropertySymbol.name][1] === 'n'
-		) {
-			this[PropertySymbol.propertyEventListeners].delete(attribute[PropertySymbol.name]);
+		if (attrName.charCodeAt(0) === 111 && attrName.charCodeAt(1) === 110) {
+			this[PropertySymbol.hasEventAttributes] = true;
+			if (
+				this[PropertySymbol.propertyEventListenersMap] &&
+				this[<'constructor'>attrName] !== undefined
+			) {
+				this[PropertySymbol.propertyEventListenersMap].delete(attrName);
+			}
 		}
 
-		if (attribute[PropertySymbol.name] === 'id' && this[PropertySymbol.isConnected]) {
+		if (attrName === 'id' && this[PropertySymbol.isConnected]) {
 			if (replacedAttribute?.[PropertySymbol.value]) {
 				this[PropertySymbol.removeIdentifierFromWindow](replacedAttribute[PropertySymbol.value]);
 			}
 			this[PropertySymbol.addIdentifierToWindow](attribute[PropertySymbol.value]);
 		}
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				type: MutationTypeEnum.attributes,
-				target: this,
-				attributeName: attribute[PropertySymbol.name],
-				oldValue
-			})
-		);
+		if (this[PropertySymbol.mutationListeners].length) {
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					type: MutationTypeEnum.attributes,
+					target: this,
+					attributeName: attrName,
+					oldValue
+				})
+			);
+		} else {
+			this[PropertySymbol.clearCache]();
+		}
 	}
 
 	/**
@@ -1608,8 +1918,9 @@ export default class Element
 	 * @param removedAttribute Attribute.
 	 */
 	public [PropertySymbol.onRemoveAttribute](removedAttribute: Attr): void {
+		const attrName = removedAttribute[PropertySymbol.name];
 		if (
-			removedAttribute[PropertySymbol.name] === 'slot' &&
+			attrName === 'slot' &&
 			this[PropertySymbol.parentNode] &&
 			(<Element>this[PropertySymbol.parentNode])[PropertySymbol.shadowRoot]
 		) {
@@ -1626,35 +1937,44 @@ export default class Element
 			}
 		}
 
-		if (removedAttribute[PropertySymbol.name] === 'id' && this[PropertySymbol.isConnected]) {
+		if (attrName === 'id' && this[PropertySymbol.isConnected]) {
 			this[PropertySymbol.removeIdentifierFromWindow](removedAttribute[PropertySymbol.value]);
 		}
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				type: MutationTypeEnum.attributes,
-				target: this,
-				attributeName: removedAttribute[PropertySymbol.name],
-				oldValue: removedAttribute[PropertySymbol.value]
-			})
-		);
+		if (this[PropertySymbol.mutationListeners].length) {
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					type: MutationTypeEnum.attributes,
+					target: this,
+					attributeName: attrName,
+					oldValue: removedAttribute[PropertySymbol.value]
+				})
+			);
+		} else {
+			this[PropertySymbol.clearCache]();
+		}
 	}
 
 	/**
 	 * @override
 	 */
 	public override [PropertySymbol.connectedToDocument](): void {
-		const id = this.getAttribute('id');
-		if (id) {
-			this[PropertySymbol.addIdentifierToWindow](id);
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+			const id = attrs[PropertySymbol.getAttributeValue]('id');
+			if (id) {
+				this[PropertySymbol.addIdentifierToWindow](id);
+			}
 		}
 
 		super[PropertySymbol.connectedToDocument]();
 
-		this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
-			this,
-			'connectedCallback'
-		);
+		if (this.connectedCallback) {
+			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
+				this,
+				'connectedCallback'
+			);
+		}
 
 		if (this[PropertySymbol.shadowRoot]) {
 			for (const childNode of this[PropertySymbol.nodeArray]) {
@@ -1669,46 +1989,66 @@ export default class Element
 	public override [PropertySymbol.disconnectedFromDocument](): void {
 		super[PropertySymbol.disconnectedFromDocument]();
 
-		const id = this.getAttribute('id');
-		if (id) {
-			this[PropertySymbol.removeIdentifierFromWindow](id);
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+			const id = attrs[PropertySymbol.getAttributeValue]('id');
+			if (id) {
+				this[PropertySymbol.removeIdentifierFromWindow](id);
+			}
 		}
 
-		this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
-			this,
-			'disconnectedCallback'
-		);
+		if (this.disconnectedCallback) {
+			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
+				this,
+				'disconnectedCallback'
+			);
+		}
 	}
 
 	/**
 	 * @override
 	 */
 	public override [PropertySymbol.destroy](): void {
-		const id = this.getAttribute('id');
-		if (id) {
-			this[PropertySymbol.removeIdentifierFromWindow](id);
+		const attrs = this[PropertySymbol.attributesMap];
+		if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+			const id = attrs[PropertySymbol.getAttributeValue]('id');
+			if (id) {
+				this[PropertySymbol.removeIdentifierFromWindow](id);
+			}
 		}
 
-		this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
-			this,
-			'disconnectedCallback'
-		);
+		if (this.disconnectedCallback) {
+			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
+				this,
+				'disconnectedCallback'
+			);
+		}
 
 		super[PropertySymbol.destroy]();
 
 		if (this[PropertySymbol.shadowRoot]) {
 			this[PropertySymbol.shadowRoot][PropertySymbol.destroy]();
+			this[PropertySymbol.shadowRoot] = null;
 		}
 
-		this[PropertySymbol.classList] = null;
-		this[PropertySymbol.shadowRoot] = null;
-		this[PropertySymbol.attributesProxy] = null;
-		this[PropertySymbol.children] = null;
-		this[PropertySymbol.computedStyle] = null;
-		this[PropertySymbol.propertyEventListeners].clear();
-		this[PropertySymbol.attributes][PropertySymbol.itemsByNamespaceURI].clear();
-		this[PropertySymbol.attributes][PropertySymbol.itemsByName].clear();
-		this[PropertySymbol.attributes][PropertySymbol.items].clear();
+		if (this[PropertySymbol.classList] !== null) {
+			this[PropertySymbol.classList] = null;
+		}
+		if (this[PropertySymbol.attributesProxy] !== null) {
+			this[PropertySymbol.attributesProxy] = null;
+		}
+		if (this[PropertySymbol.children] !== null) {
+			this[PropertySymbol.children] = null;
+		}
+		if (this[PropertySymbol.computedStyle] !== null) {
+			this[PropertySymbol.computedStyle] = null;
+		}
+		if (this[PropertySymbol.propertyEventListenersMap]) {
+			this[PropertySymbol.propertyEventListenersMap].clear();
+		}
+		if (attrs !== null) {
+			attrs[PropertySymbol.destroy]();
+		}
 	}
 
 	/**
@@ -1729,41 +2069,49 @@ export default class Element
 			return;
 		}
 
-		if (!document[PropertySymbol.elementIdMap].has(id)) {
-			document[PropertySymbol.elementIdMap].set(id, { elements: [], htmlCollection: null });
-		}
-
-		const entry = document[PropertySymbol.elementIdMap].get(id);
-
-		if (!entry) {
-			return;
-		}
-
+		const elementIdMap = document[PropertySymbol.elementIdMap];
 		// HTMLFormElement and HTMLSelectElement can be a proxy, but the scope can be the target and not the actual proxy
 		// To make sure we use the proxy we can check for the proxy property
 		const element = this[PropertySymbol.proxy] || this;
 
-		entry.elements.push(element);
+		const existing = elementIdMap.get(id);
+		if (existing === undefined) {
+			elementIdMap.set(id, element);
+			// We should not add the identifier when the element is in another document than the window's
+			if (document === window.document && !(id in window)) {
+				(<any>window)[id] = element;
+			}
+			return;
+		}
+
+		let bucket: { elements: Element[]; htmlCollection: HTMLCollection<Element> | null };
+		if ((<Element>existing)[PropertySymbol.nodeType] !== undefined) {
+			bucket = { elements: [<Element>existing, element], htmlCollection: null };
+			elementIdMap.set(id, bucket);
+		} else {
+			bucket = <{ elements: Element[]; htmlCollection: HTMLCollection<Element> | null }>existing;
+			bucket.elements.push(element);
+		}
 
 		// We should not add the identifier when the element is in another document than the window's
 		if (document !== window.document) {
 			return;
 		}
 
-		if (entry.elements.length > 1) {
-			if (!entry.htmlCollection) {
-				entry.htmlCollection = new HTMLCollection<Element>(
+		if (bucket.elements.length > 1) {
+			if (!bucket.htmlCollection) {
+				bucket.htmlCollection = new HTMLCollection<Element>(
 					PropertySymbol.illegalConstructor,
-					() => entry.elements
+					() => bucket.elements
 				);
 			}
 
-			if (!(id in window) || (<any>window)[id] === entry.elements[0]) {
-				(<any>window)[id] = entry.htmlCollection;
+			if (!(id in window) || (<any>window)[id] === bucket.elements[0]) {
+				(<any>window)[id] = bucket.htmlCollection;
 			}
 		} else if (
 			!(id in window) ||
-			(entry.htmlCollection !== null && (<any>window)[id] === entry.htmlCollection)
+			(bucket.htmlCollection !== null && (<any>window)[id] === bucket.htmlCollection)
 		) {
 			(<any>window)[id] = element;
 		}
@@ -1787,31 +2135,43 @@ export default class Element
 			return;
 		}
 
-		const entry = document[PropertySymbol.elementIdMap].get(id);
+		const elementIdMap = document[PropertySymbol.elementIdMap];
+		const entry = elementIdMap.get(id);
 
-		if (!entry) {
+		if (entry === undefined) {
 			return;
 		}
 
 		// HTMLFormElement and HTMLSelectElement can be a proxy, but the scope can be the target and not the actual proxy
 		// To make sure we use the proxy we can check for the proxy property
 		const element = this[PropertySymbol.proxy] || this;
-		const index = entry.elements.indexOf(element);
 
-		if (index !== -1) {
-			entry.elements.splice(index, 1);
+		if ((<Element>entry)[PropertySymbol.nodeType] !== undefined) {
+			if (entry === element) {
+				elementIdMap.delete(id);
+				if ((<any>window)[id] === element) {
+					delete (<any>window)[id];
+				}
+			}
+			return;
 		}
 
-		if (entry.elements.length === 1) {
-			if ((<any>window)[id] === entry.htmlCollection) {
-				(<any>window)[id] = entry.elements[0];
+		const bucket = <{ elements: Element[]; htmlCollection: HTMLCollection<Element> | null }>entry;
+		const index = bucket.elements.indexOf(element);
+
+		if (index !== -1) {
+			bucket.elements.splice(index, 1);
+		}
+
+		if (bucket.elements.length === 1) {
+			if ((<any>window)[id] === bucket.htmlCollection) {
+				(<any>window)[id] = bucket.elements[0];
 			}
+			bucket.htmlCollection = null;
+		} else if (!bucket.elements.length) {
+			elementIdMap.delete(id);
 
-			entry.htmlCollection = null;
-		} else if (!entry.elements.length) {
-			document[PropertySymbol.elementIdMap].delete(id);
-
-			if ((<any>window)[id] === element || (<any>window)[id] === entry.htmlCollection) {
+			if ((<any>window)[id] === element || (<any>window)[id] === bucket.htmlCollection) {
 				delete (<any>window)[id];
 			}
 		}
@@ -1845,3 +2205,24 @@ export default class Element
 		}
 	}
 }
+
+Element.prototype[PropertySymbol.classList] = null;
+Element.prototype[PropertySymbol.isValue] = null;
+Element.prototype[PropertySymbol.nodeType] = NodeTypeEnum.elementNode;
+Element.prototype[PropertySymbol.prefix] = null;
+Element.prototype[PropertySymbol.shadowRoot] = null;
+Element.prototype[PropertySymbol.scrollHeight] = 0;
+Element.prototype[PropertySymbol.scrollWidth] = 0;
+Element.prototype[PropertySymbol.scrollTop] = 0;
+Element.prototype[PropertySymbol.scrollLeft] = 0;
+Element.prototype[PropertySymbol.attributesMap] = null;
+Element.prototype[PropertySymbol.attributesProxy] = null;
+Element.prototype[PropertySymbol.children] = null;
+Element.prototype[PropertySymbol.computedStyle] = null;
+Element.prototype[PropertySymbol.pointerCaptures] = null;
+Element.prototype[PropertySymbol.hasEventAttributes] = false;
+Element.prototype[PropertySymbol.animations] = null;
+Element.prototype[PropertySymbol.propertyEventListenersMap] = null;
+Element.prototype[PropertySymbol.tagName] = null;
+Element.prototype[PropertySymbol.localName] = null;
+Element.prototype[PropertySymbol.namespaceURI] = null;

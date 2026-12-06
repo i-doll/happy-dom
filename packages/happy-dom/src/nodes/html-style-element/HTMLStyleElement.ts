@@ -1,6 +1,7 @@
 import type CSSStyleSheet from '../../css/CSSStyleSheet.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import HTMLElement from '../html-element/HTMLElement.js';
+import type Node from '../node/Node.js';
 
 /**
  * HTML Style Element.
@@ -12,6 +13,7 @@ export default class HTMLStyleElement extends HTMLElement {
 	private [PropertySymbol.sheet]: CSSStyleSheet | null = null;
 	public [PropertySymbol.styleNode] = this;
 	public [PropertySymbol.disabled] = false;
+	#styleRoot: Node | null = null;
 
 	/**
 	 * Returns media.
@@ -92,6 +94,14 @@ export default class HTMLStyleElement extends HTMLElement {
 	 */
 	public override [PropertySymbol.connectedToDocument](): void {
 		super[PropertySymbol.connectedToDocument]();
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		if (this.#styleRoot && this.#styleRoot !== root) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+		}
+		this.#styleRoot = root || null;
+		if (root) {
+			(root[PropertySymbol.styleElements] ??= new Set()).add(this);
+		}
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
 	}
 
@@ -100,6 +110,10 @@ export default class HTMLStyleElement extends HTMLElement {
 	 */
 	public override [PropertySymbol.disconnectedFromDocument](): void {
 		super[PropertySymbol.disconnectedFromDocument]();
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
 		this[PropertySymbol.sheet] = null;
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
 	}
@@ -108,6 +122,10 @@ export default class HTMLStyleElement extends HTMLElement {
 	 * @override
 	 */
 	public override [PropertySymbol.destroy](): void {
+		if (this.#styleRoot) {
+			this.#styleRoot[PropertySymbol.styleElements]?.delete(this);
+			this.#styleRoot = null;
+		}
 		super[PropertySymbol.destroy]();
 		this[PropertySymbol.sheet] = null;
 	}

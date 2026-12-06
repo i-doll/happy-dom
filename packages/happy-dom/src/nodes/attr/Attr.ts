@@ -12,14 +12,14 @@ export default class Attr extends Node implements Attr {
 	// Public properties
 	public declare cloneNode: (deep?: boolean) => Attr;
 
-	public [PropertySymbol.nodeType] = NodeTypeEnum.attributeNode;
-	public [PropertySymbol.namespaceURI]: string | null = null;
-	public [PropertySymbol.name]: string | null = null;
-	public [PropertySymbol.localName]: string | null = null;
-	public [PropertySymbol.prefix]: string | null = null;
-	public [PropertySymbol.value]: string | null = null;
-	public [PropertySymbol.specified] = true;
-	public [PropertySymbol.ownerElement]: Element | null = null;
+	public declare [PropertySymbol.nodeType]: NodeTypeEnum;
+	public declare [PropertySymbol.namespaceURI]: string | null;
+	public declare [PropertySymbol.name]: string | null;
+	public declare [PropertySymbol.localName]: string | null;
+	public declare [PropertySymbol.prefix]: string | null;
+	public declare [PropertySymbol.value]: string | null;
+	public declare [PropertySymbol.specified]: boolean;
+	public declare [PropertySymbol.ownerElement]: Element | null;
 
 	/**
 	 * Returns specified.
@@ -117,3 +117,12 @@ export default class Attr extends Node implements Attr {
 		return clone;
 	}
 }
+
+Attr.prototype[PropertySymbol.nodeType] = NodeTypeEnum.attributeNode;
+Attr.prototype[PropertySymbol.namespaceURI] = null;
+Attr.prototype[PropertySymbol.name] = null;
+Attr.prototype[PropertySymbol.localName] = null;
+Attr.prototype[PropertySymbol.prefix] = null;
+Attr.prototype[PropertySymbol.value] = null;
+Attr.prototype[PropertySymbol.specified] = true;
+Attr.prototype[PropertySymbol.ownerElement] = null;

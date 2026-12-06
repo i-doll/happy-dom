@@ -21,7 +21,7 @@ export default class NamedNodeMapProxyFactory {
 		return new Proxy<NamedNodeMap>(namedNodeMap, {
 			get: (target, property) => {
 				if (property === 'length') {
-					return namedNodeMap[PropertySymbol.items].size;
+					return namedNodeMap.length;
 				}
 				if (property in target || typeof property === 'symbol') {
 					methodBinder.bind(property);
@@ -57,8 +57,10 @@ export default class NamedNodeMapProxyFactory {
 				return true;
 			},
 			ownKeys(): string[] {
-				const keys = Array.from(namedNodeMap[PropertySymbol.items].keys());
-				for (let i = 0, max = namedNodeMap[PropertySymbol.items].size; i < max; i++) {
+				const keys = namedNodeMap[PropertySymbol.attrHasNamespaced]
+					? Array.from(namedNodeMap[PropertySymbol.attrItemsByName]!.keys())
+					: Array.from(namedNodeMap[PropertySymbol.items].keys());
+				for (let i = 0, max = namedNodeMap.length; i < max; i++) {
 					keys.push(String(i));
 				}
 				return keys;
@@ -68,13 +70,13 @@ export default class NamedNodeMapProxyFactory {
 					return false;
 				}
 
-				if (property in target || namedNodeMap[PropertySymbol.items].has(property)) {
+				if (property in target || target.getNamedItem(<string>property) !== null) {
 					return true;
 				}
 
 				const index = Number(property);
 
-				if (!isNaN(index) && index >= 0 && index < namedNodeMap[PropertySymbol.items].size) {
+				if (!isNaN(index) && index >= 0 && index < namedNodeMap.length) {
 					return true;
 				}
 
@@ -111,11 +113,11 @@ export default class NamedNodeMapProxyFactory {
 					return;
 				}
 
-				const items = namedNodeMap[PropertySymbol.items].get(<string>property);
+				const item = target.getNamedItem(<string>property);
 
-				if (items) {
+				if (item) {
 					return {
-						value: items,
+						value: item,
 						writable: false,
 						enumerable: true,
 						configurable: true

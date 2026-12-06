@@ -9,24 +9,410 @@ import type { TEventListenerObject } from './TEventListenerObject.js';
 import type { TEventListenerFunction } from './TEventListenerFunction.js';
 import type BrowserWindow from '../window/BrowserWindow.js';
 
+const DISPATCH_PATH_POOL: EventTarget[] = [];
+let dispatchPathInUse = false;
+
+/**
+ * Fills targetPath with the composed propagation path of event without allocating an array when pooled.
+ * @param event
+ * @param out
+ */
+function fillComposedPath(event: Event, out: EventTarget[]): void {
+	let current: any = event[PropertySymbol.target];
+	const composed = event[PropertySymbol.composed];
+	const eventType = event[PropertySymbol.type];
+
+	while (current) {
+		out.push(current);
+		const parent = current[PropertySymbol.parentNode];
+		if (parent) {
+			current = parent;
+		} else if (
+			composed &&
+			current[PropertySymbol.nodeType] === 11 &&
+			current[PropertySymbol.host]
+		) {
+			current = current[PropertySymbol.host];
+		} else if (current[PropertySymbol.nodeType] === 9 && eventType !== 'load') {
+			current = current[PropertySymbol.window];
+		} else {
+			break;
+		}
+	}
+}
+
+/**
+ * Calls dispatch event listeners on target (module-level to avoid V8 #private brand checks).
+ * @param target
+ * @param event
+ */
+function callDispatchEventListeners(target: EventTarget, event: Event): void {
+	const isCapturing = event[PropertySymbol.eventPhase] === EventPhaseEnum.capturing;
+	const eventType = event[PropertySymbol.type];
+	const allListeners = target[PropertySymbol.listenersMap];
+	const listenersMap = allListeners
+		? isCapturing
+			? allListeners.capturing
+			: allListeners.bubbling
+		: null;
+	const rawListeners = listenersMap ? listenersMap.get(eventType) : undefined;
+	const hasRawListeners = rawListeners !== undefined && rawListeners.length > 0;
+
+	// Fast exit for capturing phase when there are no listeners
+	if (isCapturing && !hasRawListeners) {
+		return;
+	}
+
+	const window = (<any>target)[PropertySymbol.window];
+	let browserSettings: any = undefined;
+
+	if (hasRawListeners) {
+		browserSettings = window
+			? window[PropertySymbol.browserSettings] || new WindowBrowserContext(window).getSettings()
+			: null;
+		const rawOptions = (
+			isCapturing
+				? target[PropertySymbol.listenerOptionsMap]!.capturing
+				: target[PropertySymbol.listenerOptionsMap]!.bubbling
+		).get(eventType)!;
+
+		const useTryCatch =
+			window &&
+			(target !== <EventTarget>window || eventType !== 'error') &&
+			!browserSettings?.disableErrorCapturing &&
+			browserSettings?.errorCapture === BrowserErrorCaptureEnum.tryAndCatch;
+
+		if (rawListeners.length === 1) {
+			const listener = rawListeners[0];
+			const options = rawOptions[0];
+
+			const isPassive = !!options?.passive;
+			if (isPassive) {
+				event[PropertySymbol.isInPassiveEventListener] = true;
+			}
+
+			if (useTryCatch) {
+				if ((<TEventListenerObject>listener).handleEvent) {
+					let result: any;
+					try {
+						result = (<TEventListenerObject>listener).handleEvent.call(listener, event);
+					} catch (error) {
+						window[PropertySymbol.dispatchError](<Error>error);
+					}
+
+					if (result && result instanceof Promise) {
+						result.catch((error) => window[PropertySymbol.dispatchError](error));
+					}
+				} else {
+					let result: any;
+					try {
+						result = (<TEventListenerFunction>listener).call(target, event);
+					} catch (error) {
+						window[PropertySymbol.dispatchError](<Error>error);
+					}
+
+					if (result && result instanceof Promise) {
+						result.catch((error) => window[PropertySymbol.dispatchError](error));
+					}
+				}
+			} else {
+				if ((<TEventListenerObject>listener).handleEvent) {
+					(<TEventListenerObject>listener).handleEvent.call(listener, event);
+				} else {
+					(<TEventListenerFunction>listener).call(target, event);
+				}
+			}
+
+			if (isPassive) {
+				event[PropertySymbol.isInPassiveEventListener] = false;
+			}
+
+			if (options?.once) {
+				target.removeEventListener(eventType, listener);
+			}
+
+			if (event[PropertySymbol.immediatePropagationStopped]) {
+				return;
+			}
+		} else {
+			// We need to clone the arrays because the listeners may remove themselves while we are iterating.
+			const listeners = rawListeners.slice();
+			const listenerOptions = rawOptions.slice();
+
+			for (let i = 0, max = listeners.length; i < max; i++) {
+				const listener = listeners[i];
+				const options = listenerOptions[i];
+
+				const isPassive = !!options?.passive;
+				if (isPassive) {
+					event[PropertySymbol.isInPassiveEventListener] = true;
+				}
+
+				// We can end up in a never ending loop if the listener for the error event on Window also throws an error.
+				if (useTryCatch) {
+					if ((<TEventListenerObject>listener).handleEvent) {
+						let result: any;
+						try {
+							result = (<TEventListenerObject>listener).handleEvent.call(listener, event);
+						} catch (error) {
+							window[PropertySymbol.dispatchError](<Error>error);
+						}
+
+						if (result && result instanceof Promise) {
+							result.catch((error) => window[PropertySymbol.dispatchError](error));
+						}
+					} else {
+						let result: any;
+						try {
+							result = (<TEventListenerFunction>listener).call(target, event);
+						} catch (error) {
+							window[PropertySymbol.dispatchError](<Error>error);
+						}
+
+						if (result && result instanceof Promise) {
+							result.catch((error) => window[PropertySymbol.dispatchError](error));
+						}
+					}
+				} else {
+					if ((<TEventListenerObject>listener).handleEvent) {
+						(<TEventListenerObject>listener).handleEvent.call(listener, event);
+					} else {
+						(<TEventListenerFunction>listener).call(target, event);
+					}
+				}
+
+				if (isPassive) {
+					event[PropertySymbol.isInPassiveEventListener] = false;
+				}
+
+				if (options?.once) {
+					listeners.splice(i, 1);
+					listenerOptions.splice(i, 1);
+					target.removeEventListener(eventType, listener);
+					i--;
+					max--;
+				}
+
+				if (event[PropertySymbol.immediatePropagationStopped]) {
+					return;
+				}
+			}
+		}
+	}
+
+	if (!isCapturing) {
+		// Fast path for Element instances with neither on* attributes nor propertyEventListeners set.
+		if ((<any>target)[PropertySymbol.hasEventAttributes] === false) {
+			return;
+		}
+
+		const propertyEventListeners = (<any>target)[PropertySymbol.propertyEventListeners];
+
+		// Fast path for Document/Window/ShadowRoot/etc. with empty propertyEventListeners Map
+		if (
+			propertyEventListeners &&
+			propertyEventListeners.size === 0 &&
+			(<any>target)[PropertySymbol.hasEventAttributes] === undefined
+		) {
+			return;
+		}
+
+		// Only call on* handlers if they are defined as part of the class interface (via
+		// propertyEventListeners or as an own property on a non-EventTarget class), not arbitrary
+		// properties assigned at runtime on plain EventTarget instances. (issue #1895)
+		const onEventName = 'on' + eventType.toLowerCase();
+
+		// Check if this on* handler is defined as part of the class interface:
+		// 1. Via propertyEventListeners Map (used by Element, Document, etc.)
+		//    For these classes, we always try to get the listener since the getter handles
+		//    lazy evaluation of attribute-based event listeners.
+		// 2. As an own property on a subclass of EventTarget that defines on* handlers
+		//    (used by MediaQueryList, AbortSignal, etc.)
+		//    Plain EventTarget instances should not have arbitrary on* properties called.
+		const hasClassDefinedHandler =
+			!propertyEventListeners &&
+			Object.hasOwn(target, onEventName) &&
+			target.constructor.name !== 'EventTarget';
+
+		if (propertyEventListeners || hasClassDefinedHandler) {
+			const eventListener = propertyEventListeners?.get(onEventName) ?? (<any>target)[onEventName];
+
+			if (typeof eventListener === 'function') {
+				if (browserSettings === undefined) {
+					browserSettings = window
+						? window[PropertySymbol.browserSettings] ||
+							new WindowBrowserContext(window).getSettings()
+						: null;
+				}
+				// We can end up in a never ending loop if the listener for the error event on Window also throws an error.
+				if (
+					window &&
+					(target !== <EventTarget>window || eventType !== 'error') &&
+					!browserSettings?.disableErrorCapturing &&
+					browserSettings?.errorCapture === BrowserErrorCaptureEnum.tryAndCatch
+				) {
+					let result: any;
+					try {
+						result = eventListener(event);
+					} catch (error) {
+						window[PropertySymbol.dispatchError](<Error>error);
+					}
+
+					if (result && result instanceof Promise) {
+						result.catch((error) => window[PropertySymbol.dispatchError](error));
+					}
+				} else {
+					eventListener(event);
+				}
+			}
+		}
+	}
+}
+
+/**
+ * Goes through dispatch event phases (module-level to avoid V8 #private brand checks).
+ * @param self
+ * @param event
+ */
+function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
+	const window = (<any>self)[PropertySymbol.window];
+	const captureStateWindow = window ? window[PropertySymbol.window] || window : null;
+	const hasCapture = !captureStateWindow || captureStateWindow[PropertySymbol.hasCaptureListeners];
+	const needsPath = hasCapture || event[PropertySymbol.bubbles];
+	const defaultDispatchEvent = EventTarget.prototype.dispatchEvent;
+
+	let composedPath: EventTarget[] | null = null;
+	let usingPool = false;
+
+	if (needsPath) {
+		if (!dispatchPathInUse) {
+			dispatchPathInUse = true;
+			usingPool = true;
+			composedPath = DISPATCH_PATH_POOL;
+			composedPath.length = 0;
+		} else {
+			composedPath = [];
+		}
+		fillComposedPath(event, composedPath);
+	}
+
+	try {
+		// Capturing phase
+		if (hasCapture && composedPath) {
+			event[PropertySymbol.eventPhase] = EventPhaseEnum.capturing;
+
+			for (let i = composedPath.length - 1; i >= 0; i--) {
+				const current = composedPath[i];
+				event[PropertySymbol.currentTarget] = current;
+
+				if (current.dispatchEvent === defaultDispatchEvent || current === <any>window) {
+					if (current[PropertySymbol.listenersMap] !== null) {
+						callDispatchEventListeners(current, event);
+					}
+				} else {
+					current.dispatchEvent(event);
+				}
+
+				if (
+					event[PropertySymbol.propagationStopped] ||
+					event[PropertySymbol.immediatePropagationStopped]
+				) {
+					event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
+					event[PropertySymbol.currentTarget] = null;
+					return;
+				}
+			}
+		}
+
+		// At target phase
+		const target = event[PropertySymbol.target]!;
+		event[PropertySymbol.eventPhase] = EventPhaseEnum.atTarget;
+		event[PropertySymbol.currentTarget] = (<any>self)[PropertySymbol.proxy] || self;
+		if (
+			target.dispatchEvent === defaultDispatchEvent ||
+			(window && target.dispatchEvent === window.HTMLButtonElement.prototype.dispatchEvent)
+		) {
+			if (
+				target[PropertySymbol.listenersMap] !== null ||
+				(<any>target)[PropertySymbol.hasEventAttributes] !== false
+			) {
+				callDispatchEventListeners(target, event);
+			}
+		} else {
+			target.dispatchEvent(event);
+		}
+
+		// Bubbling phase
+		event[PropertySymbol.eventPhase] = EventPhaseEnum.bubbling;
+
+		if (
+			composedPath &&
+			event[PropertySymbol.bubbles] &&
+			!event[PropertySymbol.propagationStopped] &&
+			!event[PropertySymbol.immediatePropagationStopped]
+		) {
+			for (let i = 1, max = composedPath.length; i < max; i++) {
+				const current = composedPath[i];
+				event[PropertySymbol.currentTarget] = current;
+
+				if (current === <any>window || current.dispatchEvent === defaultDispatchEvent) {
+					if (current[PropertySymbol.listenersMap] !== null) {
+						callDispatchEventListeners(current, event);
+					} else if ((<any>current)[PropertySymbol.hasEventAttributes] !== false) {
+						if ((<any>current)[PropertySymbol.hasEventAttributes] === true) {
+							callDispatchEventListeners(current, event);
+						} else {
+							const pel = (<any>current)[PropertySymbol.propertyEventListeners];
+							if (!pel || pel.size !== 0) {
+								callDispatchEventListeners(current, event);
+							}
+						}
+					}
+				} else {
+					current.dispatchEvent(event);
+				}
+
+				if (
+					event[PropertySymbol.propagationStopped] ||
+					event[PropertySymbol.immediatePropagationStopped]
+				) {
+					event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
+					event[PropertySymbol.currentTarget] = null;
+					return;
+				}
+			}
+		}
+
+		// None phase (done)
+		event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
+		event[PropertySymbol.currentTarget] = null;
+	} finally {
+		if (usingPool) {
+			DISPATCH_PATH_POOL.length = 0;
+			dispatchPathInUse = false;
+		}
+	}
+}
+
 /**
  * Handles events.
  */
 export default class EventTarget {
 	// Used by HTMLElement to upgrade an existing element in-place when a custom element is defined.
 	public declare static [PropertySymbol.customElementUpgradeTarget]: EventTarget | null;
+	public static isUpgrading = false;
 
 	// Injected by WindowContextClassExtender
 	protected declare [PropertySymbol.window]: BrowserWindow;
 
-	public declare readonly [PropertySymbol.listeners]: {
+	public declare [PropertySymbol.listenersMap]: {
 		capturing: Map<string, TEventListener[]>;
 		bubbling: Map<string, TEventListener[]>;
-	};
-	public declare readonly [PropertySymbol.listenerOptions]: {
+	} | null;
+	public declare [PropertySymbol.listenerOptionsMap]: {
 		capturing: Map<string, IEventListenerOptions[]>;
 		bubbling: Map<string, IEventListenerOptions[]>;
-	};
+	} | null;
 
 	/**
 	 * Constructor.
@@ -37,20 +423,40 @@ export default class EventTarget {
 		// constructor runs with `this` = the existing element (same mechanism real browsers use)
 		//
 		// It's also important to not initialize properties
-		if ((<typeof EventTarget>this.constructor)[PropertySymbol.customElementUpgradeTarget]) {
+		if (
+			EventTarget.isUpgrading &&
+			(<typeof EventTarget>this.constructor)[PropertySymbol.customElementUpgradeTarget]
+		) {
 			return <EventTarget>(
 				(<typeof EventTarget>this.constructor)[PropertySymbol.customElementUpgradeTarget]
 			);
 		}
+	}
 
-		this[PropertySymbol.listeners] = {
+	/**
+	 * Returns listeners map (lazily initialized).
+	 */
+	public get [PropertySymbol.listeners](): {
+		capturing: Map<string, TEventListener[]>;
+		bubbling: Map<string, TEventListener[]>;
+	} {
+		return (this[PropertySymbol.listenersMap] ??= {
 			bubbling: new Map(),
 			capturing: new Map()
-		};
-		this[PropertySymbol.listenerOptions] = {
+		});
+	}
+
+	/**
+	 * Returns listener options map (lazily initialized).
+	 */
+	public get [PropertySymbol.listenerOptions](): {
+		capturing: Map<string, IEventListenerOptions[]>;
+		bubbling: Map<string, IEventListenerOptions[]>;
+	} {
+		return (this[PropertySymbol.listenerOptionsMap] ??= {
 			bubbling: new Map(),
 			capturing: new Map()
-		};
+		});
 	}
 
 	/**
@@ -75,19 +481,34 @@ export default class EventTarget {
 		options?: boolean | IEventListenerOptions
 	): void {
 		options = typeof options === 'boolean' ? { capture: options } : options || {};
-		const eventPhase = options.capture ? 'capturing' : 'bubbling';
+		const isCapturing = !!options.capture;
+		const eventPhase = isCapturing ? 'capturing' : 'bubbling';
 
-		let listeners: TEventListener[] | undefined =
-			this[PropertySymbol.listeners][eventPhase].get(type);
+		if (isCapturing && this[PropertySymbol.window]) {
+			const captureStateWindow =
+				this[PropertySymbol.window][PropertySymbol.window] || this[PropertySymbol.window];
+			captureStateWindow[PropertySymbol.hasCaptureListeners] = true;
+		}
+
+		const listenersObj = (this[PropertySymbol.listenersMap] ??= {
+			bubbling: new Map(),
+			capturing: new Map()
+		});
+		const listenerOptionsObj = (this[PropertySymbol.listenerOptionsMap] ??= {
+			bubbling: new Map(),
+			capturing: new Map()
+		});
+
+		let listeners: TEventListener[] | undefined = listenersObj[eventPhase].get(type);
 		let listenerOptions: IEventListenerOptions[];
 
 		if (listeners) {
-			listenerOptions = this[PropertySymbol.listenerOptions][eventPhase].get(type)!;
+			listenerOptions = listenerOptionsObj[eventPhase].get(type)!;
 		} else {
 			listeners = [];
 			listenerOptions = [];
-			this[PropertySymbol.listeners][eventPhase].set(type, listeners);
-			this[PropertySymbol.listenerOptions][eventPhase].set(type, listenerOptions);
+			listenersObj[eventPhase].set(type, listeners);
+			listenerOptionsObj[eventPhase].set(type, listenerOptions);
 		}
 
 		if (listeners.includes(listener)) {
@@ -111,22 +532,26 @@ export default class EventTarget {
 	 * @param listener Listener.
 	 */
 	public removeEventListener(type: string, listener: TEventListener): void {
-		const bubblingListeners = this[PropertySymbol.listeners].bubbling.get(type);
+		const listenersMap = this[PropertySymbol.listenersMap];
+		if (!listenersMap) {
+			return;
+		}
+		const bubblingListeners = listenersMap.bubbling.get(type);
 		if (bubblingListeners) {
 			const index = bubblingListeners.indexOf(listener);
 			if (index !== -1) {
 				bubblingListeners.splice(index, 1);
-				this[PropertySymbol.listenerOptions].bubbling.get(type)!.splice(index, 1);
+				this[PropertySymbol.listenerOptionsMap]!.bubbling.get(type)!.splice(index, 1);
 				return;
 			}
 		}
 
-		const capturingListeners = this[PropertySymbol.listeners].capturing.get(type);
+		const capturingListeners = listenersMap.capturing.get(type);
 		if (capturingListeners) {
 			const index = capturingListeners.indexOf(listener);
 			if (index !== -1) {
 				capturingListeners.splice(index, 1);
-				this[PropertySymbol.listenerOptions].capturing.get(type)!.splice(index, 1);
+				this[PropertySymbol.listenerOptionsMap]!.capturing.get(type)!.splice(index, 1);
 			}
 		}
 	}
@@ -140,10 +565,12 @@ export default class EventTarget {
 	 * @returns The return value is false if event is cancelable and at least one of the event handlers which handled this event called Event.preventDefault().
 	 */
 	public dispatchEvent(event: Event): boolean {
-		if (!(event instanceof Event)) {
-			throw new this[PropertySymbol.window].TypeError(
-				`Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.`
-			);
+		if (!event || event[PropertySymbol.eventPhase] === undefined) {
+			if (!(event instanceof Event)) {
+				throw new this[PropertySymbol.window].TypeError(
+					`Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.`
+				);
+			}
 		}
 
 		// The "load" event is a special case. It should not bubble up to the window from the document.
@@ -154,14 +581,14 @@ export default class EventTarget {
 			event[PropertySymbol.dispatching] = true;
 			event[PropertySymbol.target] = (<any>this)[PropertySymbol.proxy] || this;
 
-			this.#goThroughDispatchEventPhases(event);
+			goThroughDispatchEventPhases(this, event);
 
 			event[PropertySymbol.dispatching] = false;
 
 			return !(event[PropertySymbol.cancelable] && event[PropertySymbol.defaultPrevented]);
 		}
 
-		this.#callDispatchEventListeners(event);
+		callDispatchEventListeners(this, event);
 
 		return !(event[PropertySymbol.cancelable] && event[PropertySymbol.defaultPrevented]);
 	}
@@ -198,199 +625,16 @@ export default class EventTarget {
 	 * Destroys the node.
 	 */
 	public [PropertySymbol.destroy](): void {
-		this[PropertySymbol.listeners].capturing.clear();
-		this[PropertySymbol.listeners].bubbling.clear();
-		this[PropertySymbol.listenerOptions].capturing.clear();
-		this[PropertySymbol.listenerOptions].bubbling.clear();
-	}
-
-	/**
-	 * Goes through dispatch event phases.
-	 *
-	 * @param event Event.
-	 */
-	#goThroughDispatchEventPhases(event: Event): void {
-		const composedPath = event.composedPath();
-
-		// Capturing phase
-		event[PropertySymbol.eventPhase] = EventPhaseEnum.capturing;
-
-		for (let i = composedPath.length - 1; i >= 0; i--) {
-			event[PropertySymbol.currentTarget] = composedPath[i];
-
-			composedPath[i].dispatchEvent(event);
-
-			if (
-				event[PropertySymbol.propagationStopped] ||
-				event[PropertySymbol.immediatePropagationStopped]
-			) {
-				event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
-				event[PropertySymbol.currentTarget] = null;
-				return;
-			}
+		if (this[PropertySymbol.listenersMap]) {
+			this[PropertySymbol.listenersMap].capturing.clear();
+			this[PropertySymbol.listenersMap].bubbling.clear();
 		}
-
-		// At target phase
-		event[PropertySymbol.eventPhase] = EventPhaseEnum.atTarget;
-		event[PropertySymbol.currentTarget] = (<any>this)[PropertySymbol.proxy] || this;
-		event[PropertySymbol.target]!.dispatchEvent(event);
-
-		// Bubbling phase
-		event[PropertySymbol.eventPhase] = EventPhaseEnum.bubbling;
-
-		if (
-			event[PropertySymbol.bubbles] &&
-			!event[PropertySymbol.propagationStopped] &&
-			!event[PropertySymbol.immediatePropagationStopped]
-		) {
-			for (let i = 1, max = composedPath.length; i < max; i++) {
-				event[PropertySymbol.currentTarget] = composedPath[i];
-
-				composedPath[i].dispatchEvent(event);
-
-				if (
-					event[PropertySymbol.propagationStopped] ||
-					event[PropertySymbol.immediatePropagationStopped]
-				) {
-					event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
-					event[PropertySymbol.currentTarget] = null;
-					return;
-				}
-			}
-		}
-
-		// None phase (done)
-		event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
-		event[PropertySymbol.currentTarget] = null;
-	}
-
-	/**
-	 * Handles dispatch event listeners.
-	 *
-	 * @param event Event.
-	 */
-	#callDispatchEventListeners(event: Event): void {
-		const window = this[PropertySymbol.window];
-		const browserSettings = window ? new WindowBrowserContext(window).getSettings() : null;
-		const eventPhase = event.eventPhase === EventPhaseEnum.capturing ? 'capturing' : 'bubbling';
-
-		// We need to clone the arrays because the listeners may remove themselves while we are iterating.
-		const listeners = this[PropertySymbol.listeners][eventPhase].get(event.type)?.slice();
-
-		if (listeners && listeners.length) {
-			const listenerOptions = this[PropertySymbol.listenerOptions][eventPhase]
-				.get(event.type)!
-				.slice();
-
-			for (let i = 0, max = listeners.length; i < max; i++) {
-				const listener = listeners[i];
-				const options = listenerOptions[i];
-
-				if (options?.passive) {
-					event[PropertySymbol.isInPassiveEventListener] = true;
-				}
-
-				// We can end up in a never ending loop if the listener for the error event on Window also throws an error.
-				if (
-					window &&
-					(this !== <EventTarget>window || event.type !== 'error') &&
-					!browserSettings?.disableErrorCapturing &&
-					browserSettings?.errorCapture === BrowserErrorCaptureEnum.tryAndCatch
-				) {
-					if ((<TEventListenerObject>listener).handleEvent) {
-						let result: any;
-						try {
-							result = (<TEventListenerObject>listener).handleEvent.call(listener, event);
-						} catch (error) {
-							window[PropertySymbol.dispatchError](<Error>error);
-						}
-
-						if (result instanceof Promise) {
-							result.catch((error) => window[PropertySymbol.dispatchError](error));
-						}
-					} else {
-						let result: any;
-						try {
-							result = (<TEventListenerFunction>listener).call(this, event);
-						} catch (error) {
-							window[PropertySymbol.dispatchError](<Error>error);
-						}
-
-						if (result instanceof Promise) {
-							result.catch((error) => window[PropertySymbol.dispatchError](error));
-						}
-					}
-				} else {
-					if ((<TEventListenerObject>listener).handleEvent) {
-						(<TEventListenerObject>listener).handleEvent.call(listener, event);
-					} else {
-						(<TEventListenerFunction>listener).call(this, event);
-					}
-				}
-
-				event[PropertySymbol.isInPassiveEventListener] = false;
-
-				if (options?.once) {
-					// At this time, listeners and listenersOptions are cloned arrays. When the original value is deleted,
-					// The value corresponding to the cloned array is not deleted. So we need to delete the value in the cloned array.
-					listeners.splice(i, 1);
-					listenerOptions.splice(i, 1);
-					this.removeEventListener(event.type, listener);
-					i--;
-					max--;
-				}
-
-				if (event[PropertySymbol.immediatePropagationStopped]) {
-					return;
-				}
-			}
-		}
-
-		if (event.eventPhase !== EventPhaseEnum.capturing) {
-			// Only call on* handlers if they are defined as part of the class interface (via
-			// propertyEventListeners or as an own property on a non-EventTarget class), not arbitrary
-			// properties assigned at runtime on plain EventTarget instances. (issue #1895)
-			const onEventName = 'on' + event.type.toLowerCase();
-			const propertyEventListeners = (<any>this)[PropertySymbol.propertyEventListeners];
-
-			// Check if this on* handler is defined as part of the class interface:
-			// 1. Via propertyEventListeners Map (used by Element, Document, etc.)
-			//    For these classes, we always try to get the listener since the getter handles
-			//    lazy evaluation of attribute-based event listeners.
-			// 2. As an own property on a subclass of EventTarget that defines on* handlers
-			//    (used by MediaQueryList, AbortSignal, etc.)
-			//    Plain EventTarget instances should not have arbitrary on* properties called.
-			const hasClassDefinedHandler =
-				!propertyEventListeners &&
-				Object.hasOwn(this, onEventName) &&
-				this.constructor.name !== 'EventTarget';
-
-			if (propertyEventListeners || hasClassDefinedHandler) {
-				const eventListener = propertyEventListeners?.get(onEventName) ?? (<any>this)[onEventName];
-
-				if (typeof eventListener === 'function') {
-					// We can end up in a never ending loop if the listener for the error event on Window also throws an error.
-					if (
-						window &&
-						(this !== <EventTarget>window || event.type !== 'error') &&
-						!browserSettings?.disableErrorCapturing &&
-						browserSettings?.errorCapture === BrowserErrorCaptureEnum.tryAndCatch
-					) {
-						let result: any;
-						try {
-							result = eventListener(event);
-						} catch (error) {
-							window[PropertySymbol.dispatchError](<Error>error);
-						}
-
-						if (result instanceof Promise) {
-							result.catch((error) => window[PropertySymbol.dispatchError](error));
-						}
-					} else {
-						eventListener(event);
-					}
-				}
-			}
+		if (this[PropertySymbol.listenerOptionsMap]) {
+			this[PropertySymbol.listenerOptionsMap].capturing.clear();
+			this[PropertySymbol.listenerOptionsMap].bubbling.clear();
 		}
 	}
 }
+
+EventTarget.prototype[PropertySymbol.listenersMap] = null;
+EventTarget.prototype[PropertySymbol.listenerOptionsMap] = null;
