@@ -77,7 +77,14 @@ const NTH_FUNCTION = {
 /**
  * Space RegExp.
  */
-const SPACE_REGEXP = / /g;
+const SPACE_REGEXP = /\s/g;
+
+/**
+ * Nth "of" RegExp.
+ *
+ * Matches the "of" separating the "An+B" part from the selector in "nth-child(2n+1 of .class)".
+ */
+const NTH_OF_REGEXP = /\sof\s/;
 
 /**
  * Utility for parsing a selection string.
@@ -531,10 +538,11 @@ export default class SelectorParser {
 		switch (lowerName) {
 			case 'nth-last-child':
 			case 'nth-child':
-				const nthOfIndex = args.indexOf(' of ');
-				const nthFunction = nthOfIndex !== -1 ? args.substring(0, nthOfIndex) : args;
-				const selectorItem =
-					nthOfIndex !== -1 ? this.getSelectorItem(args.substring(nthOfIndex + 4).trim()) : null;
+				const nthOf = NTH_OF_REGEXP.exec(args);
+				const nthFunction = nthOf ? args.substring(0, nthOf.index) : args;
+				const selectorItem = nthOf
+					? this.getSelectorItem(args.substring(nthOf.index + nthOf[0].length).trim())
+					: null;
 				return {
 					name: lowerName,
 					arguments: args,
