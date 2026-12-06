@@ -455,7 +455,7 @@ export default class HTMLFormElement extends HTMLElement {
 					// its "selected" content attribute, clear its dirtiness, then let the
 					// selectedness-setting algorithm apply display-size / disabled / last-wins.
 					for (const option of selectElement.options) {
-						option[PropertySymbol.selectedness] = option.hasAttributeNS(null, 'selected');
+						option[PropertySymbol.setSelectedness](option.hasAttributeNS(null, 'selected'));
 						option[PropertySymbol.dirtyness] = false;
 					}
 					selectElement[PropertySymbol.updateSelectedness]();
