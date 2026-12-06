@@ -84,6 +84,7 @@ export default class ResponseCache implements IResponseCache {
 			return null;
 		}
 
+		const now = Date.now();
 		const url = request.url;
 		let cachedResponse = this.get(request);
 
@@ -98,7 +99,7 @@ export default class ResponseCache implements IResponseCache {
 				}
 			}
 
-			cachedResponse.cacheUpdateTime = Date.now();
+			cachedResponse.cacheUpdateTime = now;
 			cachedResponse.state = CachedResponseStateEnum.fresh;
 		} else {
 			if (cachedResponse) {
@@ -128,7 +129,7 @@ export default class ResponseCache implements IResponseCache {
 				vary: {},
 				expires: null,
 				etag: null,
-				cacheUpdateTime: Date.now(),
+				cacheUpdateTime: now,
 				lastModified: null,
 				mustRevalidate: false,
 				staleWhileRevalidate: false,
@@ -154,7 +155,7 @@ export default class ResponseCache implements IResponseCache {
 				switch (key) {
 					case 'max-age':
 						cachedResponse.expires =
-							Date.now() + parseFloat(value) * 1000 - (age ? parseFloat(age) * 1000 : 0);
+							now + parseFloat(value) * 1000 - (age ? parseFloat(age) * 1000 : 0);
 						break;
 					case 'no-cache':
 					case 'no-store':
@@ -202,7 +203,7 @@ export default class ResponseCache implements IResponseCache {
 		}
 
 		// Cache is invalid if it has expired and doesn't have an ETag.
-		if (!cachedResponse.etag && (!cachedResponse.expires || cachedResponse.expires < Date.now())) {
+		if (!cachedResponse.etag && (!cachedResponse.expires || cachedResponse.expires < now)) {
 			const entries = this.#entries.get(url);
 			if (entries) {
 				const index = entries.indexOf(cachedResponse);

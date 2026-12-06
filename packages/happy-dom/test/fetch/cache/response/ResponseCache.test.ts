@@ -152,6 +152,30 @@ describe('ResponseCache', () => {
 			});
 		});
 
+		it('Keeps a response with a sub-millisecond "max-age" when the clock advances during add().', () => {
+			vi.spyOn(Date, 'now').mockImplementation(() => dateNow++);
+			const request = {
+				url: 'http://localhost:8080',
+				method: 'GET',
+				headers: new Headers()
+			};
+			const response = {
+				status: 200,
+				statusText: 'OK',
+				url: 'http://localhost:8080',
+				headers: new Headers({
+					'Cache-Control': 'max-age=0.0001',
+					'Last-Modified': LAST_MODIFIED_DATE
+				}),
+				body: Buffer.from('test'),
+				waitingForBody: false
+			};
+			const cachedResponse = responseCache.add(request, response);
+			expect(cachedResponse).not.toBeNull();
+			expect(responseCache.get(request)).toBe(cachedResponse);
+			expect(cachedResponse!.state).toBe(CachedResponseStateEnum.stale);
+		});
+
 		it('Doesn\'t add response to cache with "Cache-Control" header set to "max-age=60, no-cache".', () => {
 			const request = {
 				url: 'http://localhost:8080',
