@@ -78,6 +78,11 @@ type IStyleAndElement = {
 	propertyManager: CSSPropertyManager | null;
 };
 
+/**
+ * Prepended to the default element CSS, as the initial value of "display" is "inline".
+ */
+const INITIAL_DISPLAY_CSS = 'display: inline;';
+
 const DEFAULT_CSS_PARSED_CACHE: Map<string, IParsedDeclarations> = new Map();
 
 function buildParsedDeclarations(cssText: string): IParsedDeclarations {
@@ -569,20 +574,17 @@ export default class CSSComputedStyle {
 					const parentInherited = dstInherited;
 
 					const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
-					if (defaultCSS) {
-						if (typeof defaultCSS === 'string') {
-							parsedChunks.push(getParsedDefaultCSS(defaultCSS));
-						} else {
-							let defaultText = '';
-							for (const key in defaultCSS) {
-								if (key === 'default' || !!(<any>el)[key]) {
-									defaultText += defaultCSS[key];
-								}
-							}
-							if (defaultText) {
-								parsedChunks.push(getParsedDefaultCSS(defaultText));
+					// The initial value of "display" is "inline" for elements without a default.
+					if (typeof defaultCSS === 'string' || !defaultCSS) {
+						parsedChunks.push(getParsedDefaultCSS(INITIAL_DISPLAY_CSS + (defaultCSS || '')));
+					} else {
+						let defaultText = INITIAL_DISPLAY_CSS;
+						for (const key in defaultCSS) {
+							if (key === 'default' || !!(<any>el)[key]) {
+								defaultText += defaultCSS[key];
 							}
 						}
+						parsedChunks.push(getParsedDefaultCSS(defaultText));
 					}
 
 					addUserAgentDeclarations(el, parsedChunks, false);
@@ -996,20 +998,17 @@ export default class CSSComputedStyle {
 
 				// 1. Default element CSS
 				const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
-				if (defaultCSS) {
-					if (typeof defaultCSS === 'string') {
-						parsedChunks.push(getParsedDefaultCSS(defaultCSS));
-					} else {
-						let defaultText = '';
-						for (const key in defaultCSS) {
-							if (key === 'default' || !!(<any>el)[key]) {
-								defaultText += defaultCSS[key];
-							}
-						}
-						if (defaultText) {
-							parsedChunks.push(getParsedDefaultCSS(defaultText));
+				// The initial value of "display" is "inline" for elements without a default.
+				if (typeof defaultCSS === 'string' || !defaultCSS) {
+					parsedChunks.push(getParsedDefaultCSS(INITIAL_DISPLAY_CSS + (defaultCSS || '')));
+				} else {
+					let defaultText = INITIAL_DISPLAY_CSS;
+					for (const key in defaultCSS) {
+						if (key === 'default' || !!(<any>el)[key]) {
+							defaultText += defaultCSS[key];
 						}
 					}
+					parsedChunks.push(getParsedDefaultCSS(defaultText));
 				}
 
 				addUserAgentDeclarations(el, parsedChunks, false);
