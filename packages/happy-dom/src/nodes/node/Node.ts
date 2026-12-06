@@ -1568,9 +1568,7 @@ export default class Node extends EventTarget {
 						nodeIterators.delete(nodeIteratorRef);
 					} else if (nodeIterator.root === (this[PropertySymbol.proxy] || this)) {
 						nodeIterators.delete(nodeIteratorRef);
-						(parentOwnerDocument[PropertySymbol.nodeIterators] ??= new Set()).add(
-							nodeIteratorRef
-						);
+						(parentOwnerDocument[PropertySymbol.nodeIterators] ??= new Set()).add(nodeIteratorRef);
 					}
 				}
 			}
