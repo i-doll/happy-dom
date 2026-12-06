@@ -62,6 +62,7 @@ const CSS_UNESCAPE_REGEXP = /\\([0-9a-fA-F]{1,6})\s?|\\(.)/g;
  * Attribute Escape RegExp.
  */
 const ATTRIBUTE_ESCAPE_REGEXP = /[.*+?^${}()|[\]\\]/g;
+const NEVER_MATCHING_REGEXP = /(?!)/;
 
 /**
  * Nth Function.
@@ -464,8 +465,23 @@ export default class SelectorParser {
 	}): RegExp | null {
 		const modifier = attribute.modifier === 'i' ? 'i' : '';
 
-		if (!attribute.operator || !attribute.value) {
+		if (!attribute.operator) {
 			return null;
+		}
+
+		if (!attribute.value) {
+			// An empty value never matches "~=", "^=", "$=" and "*=", while "|=" matches "" and values starting with "-".
+			switch (attribute.operator) {
+				case '~':
+				case '^':
+				case '$':
+				case '*':
+					return NEVER_MATCHING_REGEXP;
+				case '|':
+					break;
+				default:
+					return null;
+			}
 		}
 
 		// Escape special regex characters in the value
