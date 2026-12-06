@@ -32,6 +32,9 @@ import CSSStyleRule from '../css/rules/CSSStyleRule.js';
 import CSSSupportsRule from '../css/rules/CSSSupportsRule.js';
 import CustomElementRegistry from '../custom-element/CustomElementRegistry.js';
 import type DOMParser from '../dom-parser/DOMParser.js';
+import XPathEvaluator from '../xpath/XPathEvaluator.js';
+import XPathExpression from '../xpath/XPathExpression.js';
+import XPathResult from '../xpath/XPathResult.js';
 import DataTransfer from '../event/DataTransfer.js';
 import DataTransferItem from '../event/DataTransferItem.js';
 import DataTransferItemList from '../event/DataTransferItemList.js';
@@ -653,6 +656,9 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly PermissionStatus: typeof PermissionStatus;
 	public declare readonly XMLHttpRequest: typeof XMLHttpRequest;
 	public declare readonly DOMParser: typeof DOMParser;
+	public declare readonly XPathEvaluator: typeof XPathEvaluator;
+	public declare readonly XPathExpression: typeof XPathExpression;
+	public declare readonly XPathResult: typeof XPathResult;
 	public declare readonly Range: typeof Range;
 	public declare readonly VTTCue: typeof VTTCue;
 	public declare readonly FileReader: typeof FileReader;
@@ -3431,6 +3437,9 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		OfflineAudioCompletionEvent: Event,
 		OverconstrainedError: Event,
 		PageTransitionEvent,
+		XPathEvaluator,
+		XPathExpression,
+		XPathResult,
 		PaymentRequestUpdateEvent: Event,
 		RelatedEvent: Event,
 		RTCDataChannelEvent: Event,
