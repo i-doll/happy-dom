@@ -38,8 +38,18 @@ export default class ChildNodeUtility {
 		// at the same time. Inserting first fails the checks that only allow one element on a
 		// document.
 		if (nodes.length === 1 && nodes[0] instanceof Node) {
-			parent.replaceChild(<Node>nodes[0], <Node>(<unknown>childNode));
+			if (nodes[0] !== <Node>(<unknown>childNode)) {
+				parent.replaceChild(<Node>nodes[0], <Node>(<unknown>childNode));
+			}
 			return;
+		}
+
+		// The viable next sibling is the first following sibling that is not one of the nodes to insert.
+		// See: https://dom.spec.whatwg.org/#dom-childnode-replacewith
+		const nodeSet = new Set(nodes.filter((node) => node instanceof Node));
+		let viableNextSibling = childNode.nextSibling;
+		while (viableNextSibling && nodeSet.has(viableNextSibling)) {
+			viableNextSibling = viableNextSibling.nextSibling;
 		}
 
 		const fragment = document.createDocumentFragment();
@@ -48,7 +58,14 @@ export default class ChildNodeUtility {
 			fragment.appendChild(node instanceof Node ? node : document.createTextNode(String(node)));
 		}
 
-		parent.replaceChild(fragment, <Node>(<unknown>childNode));
+		// If the node itself was one of the nodes, it has been moved into the fragment and is no longer in the parent.
+		if (childNode[PropertySymbol.parentNode] === parent) {
+			parent.replaceChild(fragment, <Node>(<unknown>childNode));
+		} else if (viableNextSibling) {
+			parent.insertBefore(fragment, viableNextSibling);
+		} else {
+			parent.appendChild(fragment);
+		}
 	}
 
 	/**
@@ -89,18 +106,28 @@ export default class ChildNodeUtility {
 			return;
 		}
 
-		const nextSibling = childNode.nextSibling;
+		// The viable next sibling is the first following sibling that is not one of the nodes to insert.
+		// See: https://dom.spec.whatwg.org/#dom-childnode-after
+		const nodeSet = new Set(nodes.filter((node) => node instanceof Node));
+		let viableNextSibling = childNode.nextSibling;
+		while (viableNextSibling && nodeSet.has(viableNextSibling)) {
+			viableNextSibling = viableNextSibling.nextSibling;
+		}
+
+		const fragment = parent[PropertySymbol.ownerDocument].createDocumentFragment();
 
 		for (const node of nodes) {
-			const insertedNode =
+			const nodeToInsert =
 				node instanceof Node
 					? node
 					: parent[PropertySymbol.ownerDocument].createTextNode(String(node));
-			if (!nextSibling) {
-				parent.appendChild(insertedNode);
-			} else {
-				parent.insertBefore(insertedNode, nextSibling);
-			}
+			fragment.appendChild(nodeToInsert);
+		}
+
+		if (viableNextSibling) {
+			parent.insertBefore(fragment, viableNextSibling);
+		} else {
+			parent.appendChild(fragment);
 		}
 	}
 }
