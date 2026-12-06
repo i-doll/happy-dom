@@ -75,6 +75,7 @@ function fastConnectSubtree(
 		node[PropertySymbol.textAreaNode] === null &&
 		node[PropertySymbol.formNode] === null &&
 		node[PropertySymbol.selectNode] === null &&
+		node[PropertySymbol.connectedToNode] === Node.prototype[PropertySymbol.connectedToNode] &&
 		(node[PropertySymbol.connectedToDocument] === defaultHtmlCtd ||
 			node[PropertySymbol.connectedToDocument] === defaultElCtd) &&
 		!(
