@@ -127,6 +127,10 @@ export default class HTMLLinkElement extends HTMLElement {
 	 * @returns Href.
 	 */
 	public get href(): string {
+		// Node's util.inspect() calls this getter on the prototype when checking for URLs (#1938).
+		if (Object.hasOwn(this, 'constructor')) {
+			return '';
+		}
 		if (!this.hasAttribute('href')) {
 			return '';
 		}
