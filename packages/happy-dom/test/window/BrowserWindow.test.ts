@@ -1638,20 +1638,16 @@ describe('BrowserWindow', () => {
 		});
 
 		it('Catches async errors thrown in the callback.', async () => {
-			await new Promise((resolve) => {
-				let errorEvent: ErrorEvent | null = null;
-				window.addEventListener('error', (event) => (errorEvent = <ErrorEvent>event));
+			const errorEvent = await new Promise<ErrorEvent>((resolve) => {
+				window.addEventListener('error', (event) => resolve(<ErrorEvent>event));
 				window.setTimeout(async () => {
 					await new Promise((resolve) => setTimeout(resolve, 0));
 					throw new window.Error('Test error');
 				});
-				setTimeout(() => {
-					expect((<ErrorEvent>(<unknown>errorEvent)).error).instanceOf(window.Error);
-					expect((<ErrorEvent>(<unknown>errorEvent)).error?.message).toBe('Test error');
-					expect((<ErrorEvent>(<unknown>errorEvent)).message).toBe('Test error');
-					resolve(null);
-				}, 20);
 			});
+			expect(errorEvent.error).instanceOf(window.Error);
+			expect(errorEvent.error?.message).toBe('Test error');
+			expect(errorEvent.message).toBe('Test error');
 		});
 
 		it('Supports preventing timeout loops when the setting "preventTimerLoops" is set to "true".', async () => {
@@ -1757,20 +1753,16 @@ describe('BrowserWindow', () => {
 		});
 
 		it('Catches async errors thrown in the callback.', async () => {
-			await new Promise((resolve) => {
-				let errorEvent: ErrorEvent | null = null;
-				window.addEventListener('error', (event) => (errorEvent = <ErrorEvent>event));
+			const errorEvent = await new Promise<ErrorEvent>((resolve) => {
+				window.addEventListener('error', (event) => resolve(<ErrorEvent>event));
 				window.queueMicrotask(async () => {
 					await new Promise((resolve) => setTimeout(resolve, 0));
 					throw new window.Error('Test error');
 				});
-				setTimeout(() => {
-					expect((<ErrorEvent>(<unknown>errorEvent)).error).instanceOf(window.Error);
-					expect((<ErrorEvent>(<unknown>errorEvent)).error?.message).toBe('Test error');
-					expect((<ErrorEvent>(<unknown>errorEvent)).message).toBe('Test error');
-					resolve(null);
-				}, 20);
 			});
+			expect(errorEvent.error).instanceOf(window.Error);
+			expect(errorEvent.error?.message).toBe('Test error');
+			expect(errorEvent.message).toBe('Test error');
 		});
 	});
 
@@ -1859,20 +1851,16 @@ describe('BrowserWindow', () => {
 		});
 
 		it('Catches async errors thrown in the callback.', async () => {
-			await new Promise((resolve) => {
-				let errorEvent: ErrorEvent | null = null;
-				window.addEventListener('error', (event) => (errorEvent = <ErrorEvent>event));
+			const errorEvent = await new Promise<ErrorEvent>((resolve) => {
+				window.addEventListener('error', (event) => resolve(<ErrorEvent>event));
 				window.setInterval(async () => {
 					await new Promise((resolve) => setTimeout(resolve, 0));
 					throw new window.Error('Test error');
 				});
-				setTimeout(() => {
-					expect((<ErrorEvent>(<unknown>errorEvent)).error).instanceOf(window.Error);
-					expect((<ErrorEvent>(<unknown>errorEvent)).error?.message).toBe('Test error');
-					expect((<ErrorEvent>(<unknown>errorEvent)).message).toBe('Test error');
-					resolve(null);
-				}, 20);
 			});
+			expect(errorEvent.error).instanceOf(window.Error);
+			expect(errorEvent.error?.message).toBe('Test error');
+			expect(errorEvent.message).toBe('Test error');
 		});
 	});
 
