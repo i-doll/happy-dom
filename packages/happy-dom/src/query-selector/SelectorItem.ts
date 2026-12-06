@@ -17,6 +17,41 @@ import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
 import type HTMLElement from '../nodes/html-element/HTMLElement.js';
 
+/**
+ * Elements that can be disabled.
+ *
+ * @see https://html.spec.whatwg.org/multipage/semantics-other.html#concept-element-disabled
+ */
+const CAN_BE_DISABLED_TAG_NAMES = new Set([
+	'BUTTON',
+	'INPUT',
+	'SELECT',
+	'TEXTAREA',
+	'OPTGROUP',
+	'OPTION',
+	'FIELDSET'
+]);
+
+/**
+ * Elements that are disabled by an ancestor disabled <fieldset> (form-associated elements and <fieldset>).
+ */
+const FIELDSET_INHERITING_TAG_NAMES = new Set([
+	'BUTTON',
+	'INPUT',
+	'SELECT',
+	'TEXTAREA',
+	'FIELDSET'
+]);
+
+const CSS_UNESCAPE_REGEXP = /\\([0-9a-fA-F]{1,6})\s?|\\(.)/g;
+const LANG_RANGE_REGEXP = /^(?:\*|[a-zA-Z0-9]+)(?:-(?:\*|[a-zA-Z0-9]+))*$/;
+
+/**
+ * Parsed ":lang()" arguments by raw argument string. Null for invalid arguments.
+ */
+const LANG_RANGES_CACHE: Map<string, string[] | null> = new Map();
+const MAX_LANG_RANGES_CACHE_SIZE = 256;
+
 const SIBLING_INDEX_CACHE = new WeakMap<
 	Element[],
 	{ len: number; first: Element; last: Element; map: Map<Element, number> }
@@ -99,6 +134,246 @@ export function hasClassToken(classValue: string, token: string): boolean {
 		idx = classValue.indexOf(token, idx + 1);
 	}
 	return false;
+}
+
+/**
+ * Returns "true" if the element is an HTML element that can be disabled.
+ *
+ * @param element Element.
+ * @returns "true" if the element can be disabled.
+ */
+function canBeDisabled(element: Element): boolean {
+	return (
+		element[PropertySymbol.namespaceURI] === NamespaceURI.html &&
+		CAN_BE_DISABLED_TAG_NAMES.has(element[PropertySymbol.tagName]!)
+	);
+}
+
+/**
+ * Returns "true" if the element is disabled.
+ *
+ * @see https://html.spec.whatwg.org/multipage/semantics-other.html#concept-element-disabled
+ * @param element Element.
+ * @returns "true" if the element is disabled.
+ */
+function isDisabledElement(element: Element): boolean {
+	if (!canBeDisabled(element)) {
+		return false;
+	}
+	const tagName = element[PropertySymbol.tagName]!;
+	if (tagName === 'OPTION') {
+		if (element.hasAttribute('disabled')) {
+			return true;
+		}
+		const parent = <Element | null>element[PropertySymbol.parentNode];
+		return (
+			!!parent &&
+			parent[PropertySymbol.nodeType] === NodeTypeEnum.elementNode &&
+			parent[PropertySymbol.namespaceURI] === NamespaceURI.html &&
+			parent[PropertySymbol.tagName] === 'OPTGROUP' &&
+			parent.hasAttribute('disabled')
+		);
+	}
+	if (FIELDSET_INHERITING_TAG_NAMES.has(tagName)) {
+		return HTMLElementUtility.isEffectivelyDisabled(element);
+	}
+	return element.hasAttribute('disabled');
+}
+
+/**
+ * Returns the language of an element, inherited from the closest element with a "lang" or "xml:lang" attribute, or from a "Content-Language" pragma.
+ *
+ * @see https://html.spec.whatwg.org/multipage/dom.html#language
+ * @param element Element.
+ * @returns Language tag, or an empty string if unknown.
+ */
+function getElementLanguage(element: Element): string {
+	let current: Node | null = element;
+	while (current && current[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
+		const currentElement = <Element>current;
+		const xmlLang = currentElement.getAttributeNS(NamespaceURI.xml, 'lang');
+		if (xmlLang !== null) {
+			return xmlLang;
+		}
+		if (currentElement[PropertySymbol.namespaceURI] === NamespaceURI.html) {
+			const htmlLang = currentElement.getAttribute('lang');
+			if (htmlLang !== null) {
+				return htmlLang;
+			}
+		}
+		current = current[PropertySymbol.parentNode];
+	}
+
+	const document = element[PropertySymbol.ownerDocument];
+	const metaParents = document?.head
+		? document.head[PropertySymbol.elementArray]
+		: document?.documentElement?.[PropertySymbol.elementArray];
+	if (metaParents) {
+		let pragmaLanguage = '';
+		for (const child of metaParents) {
+			if (
+				child[PropertySymbol.tagName] === 'META' &&
+				child.getAttribute('http-equiv')?.toLowerCase() === 'content-language'
+			) {
+				const content = child.getAttribute('content');
+				if (content !== null) {
+					const candidate = content.split(',', 1)[0].trim();
+					if (candidate && !/\s/.test(candidate)) {
+						pragmaLanguage = candidate;
+					}
+				}
+			}
+		}
+		return pragmaLanguage;
+	}
+
+	return '';
+}
+
+/**
+ * Returns the extended language ranges of a ":lang()" argument list (cached).
+ *
+ * @param rawArguments Raw arguments of ":lang()".
+ * @returns Ranges, or null if the arguments are invalid.
+ */
+function getLangRanges(rawArguments: string): string[] | null {
+	let ranges = LANG_RANGES_CACHE.get(rawArguments);
+	if (ranges === undefined) {
+		ranges = parseLangRanges(rawArguments);
+		if (LANG_RANGES_CACHE.size < MAX_LANG_RANGES_CACHE_SIZE) {
+			LANG_RANGES_CACHE.set(rawArguments, ranges);
+		}
+	}
+	return ranges;
+}
+
+/**
+ * Parses a comma-separated ":lang()" argument list into extended language ranges.
+ *
+ * @param rawArguments Raw arguments of ":lang()".
+ * @returns Ranges, or null if the arguments are invalid.
+ */
+function parseLangRanges(rawArguments: string): string[] | null {
+	const segments: string[] = [];
+	let current = '';
+	let inSingle = false;
+	let inDouble = false;
+	let escaped = false;
+
+	for (let i = 0; i < rawArguments.length; i++) {
+		const char = rawArguments[i];
+		if (escaped) {
+			current += char;
+			escaped = false;
+			continue;
+		}
+		if (char === '\\') {
+			current += char;
+			escaped = true;
+			continue;
+		}
+		if (char === "'" && !inDouble) {
+			inSingle = !inSingle;
+		} else if (char === '"' && !inSingle) {
+			inDouble = !inDouble;
+		} else if (char === ',' && !inSingle && !inDouble) {
+			segments.push(current);
+			current = '';
+			continue;
+		}
+		current += char;
+	}
+	if (escaped || inSingle || inDouble) {
+		return null;
+	}
+	segments.push(current);
+
+	const ranges: string[] = [];
+	for (const segment of segments) {
+		const trimmed = segment.trim();
+		if (!trimmed) {
+			return null;
+		}
+		const first = trimmed[0];
+		if (
+			(first === '"' || first === "'") &&
+			trimmed.length >= 2 &&
+			trimmed[trimmed.length - 1] === first
+		) {
+			ranges.push(unescapeCSSValue(trimmed.slice(1, -1)));
+			continue;
+		}
+		if (/[\s"'();]/.test(trimmed) || /^\d/.test(trimmed)) {
+			return null;
+		}
+		const unescaped = unescapeCSSValue(trimmed);
+		if (!LANG_RANGE_REGEXP.test(unescaped)) {
+			return null;
+		}
+		ranges.push(unescaped);
+	}
+
+	return ranges;
+}
+
+/**
+ * Unescapes CSS escape sequences.
+ *
+ * @param value Value.
+ * @returns Unescaped value.
+ */
+function unescapeCSSValue(value: string): string {
+	return value.indexOf('\\') === -1
+		? value
+		: value.replace(CSS_UNESCAPE_REGEXP, (_match, hex: string | undefined, char: string) =>
+				hex ? String.fromCodePoint(parseInt(hex, 16)) : char
+			);
+}
+
+/**
+ * Matches a language tag against an extended language range.
+ *
+ * @see https://www.rfc-editor.org/rfc/rfc4647#section-3.3.2
+ * @param language Language tag.
+ * @param range Extended language range.
+ * @returns "true" if matched.
+ */
+function matchesLanguageRange(language: string, range: string): boolean {
+	if (!range) {
+		return false;
+	}
+	const rangeSubtags = range.toLowerCase().split('-');
+	const languageSubtags = language.toLowerCase().split('-');
+	if (rangeSubtags.some((subtag) => !subtag) || languageSubtags.some((subtag) => !subtag)) {
+		return false;
+	}
+	if (rangeSubtags[0] !== '*' && rangeSubtags[0] !== languageSubtags[0]) {
+		return false;
+	}
+
+	let rangeIndex = 1;
+	let languageIndex = 1;
+	while (rangeIndex < rangeSubtags.length) {
+		const subtag = rangeSubtags[rangeIndex];
+		if (subtag === '*') {
+			rangeIndex++;
+			continue;
+		}
+		if (languageIndex >= languageSubtags.length) {
+			return false;
+		}
+		if (languageSubtags[languageIndex] === subtag) {
+			rangeIndex++;
+			languageIndex++;
+			continue;
+		}
+		if (languageSubtags[languageIndex].length === 1) {
+			return false;
+		}
+		languageIndex++;
+	}
+
+	return true;
 }
 
 /**
@@ -375,7 +650,8 @@ export default class SelectorItem {
 				case 'is':
 				case 'where':
 				case 'host-context':
-					if (!pseudo.arguments) {
+				case 'lang':
+					if (!pseudo.arguments || (pseudo.name === 'lang' && !getLangRanges(pseudo.arguments))) {
 						if (ignoreErrors) {
 							return -1;
 						}
@@ -493,9 +769,25 @@ export default class SelectorItem {
 				}
 				return -1;
 			case 'disabled':
-				return 'disabled' in element && HTMLElementUtility.isEffectivelyDisabled(element)
-					? 10
-					: -1;
+				return isDisabledElement(element) ? 10 : -1;
+			case 'enabled':
+				return canBeDisabled(element) && !isDisabledElement(element) ? 10 : -1;
+			case 'lang': {
+				const ranges = pseudo.arguments ? getLangRanges(pseudo.arguments) : null;
+				if (!ranges) {
+					return -1;
+				}
+				const language = getElementLanguage(element);
+				if (!language) {
+					return -1;
+				}
+				for (const range of ranges) {
+					if (matchesLanguageRange(language, range)) {
+						return 10;
+					}
+				}
+				return -1;
+			}
 			case 'required':
 				return 'required' in element && element.hasAttribute('required') ? 10 : -1;
 			case 'invalid':
