@@ -4,6 +4,7 @@ import NamespaceURI from '../config/NamespaceURI.js';
 import type HTMLScriptElement from '../nodes/html-script-element/HTMLScriptElement.js';
 import type Element from '../nodes/element/Element.js';
 import type HTMLLinkElement from '../nodes/html-link-element/HTMLLinkElement.js';
+import type HTMLTemplateElement from '../nodes/html-template-element/HTMLTemplateElement.js';
 import type Node from '../nodes/node/Node.js';
 import type DocumentFragment from '../nodes/document-fragment/DocumentFragment.js';
 import HTMLElementConfig from '../config/HTMLElementConfig.js';
@@ -793,13 +794,13 @@ export default class HTMLParser {
 						body[PropertySymbol.appendChild](textNode, true);
 					}
 				} else {
-					this.currentNode![PropertySymbol.appendChild](textNode, true);
+					this.getInsertionParent()[PropertySymbol.appendChild](textNode, true);
 				}
 			}
 		} else {
 			const decoded = text.indexOf('&') !== -1 ? XMLEncodeUtility.decodeHTMLEntities(text) : text;
 			const textNode = this.rootDocument!.createTextNode(decoded);
-			this.fastAppendText(this.currentNode!, textNode);
+			this.fastAppendText(this.getInsertionParent(), textNode);
 		}
 	}
 
@@ -1033,7 +1034,7 @@ export default class HTMLParser {
 
 					const permittedParent = this.rootDocument!.createElement(config.addPermittedParent);
 
-					this.fastAppendElement(this.currentNode!, permittedParent);
+					this.fastAppendElement(this.getInsertionParent(), permittedParent);
 					this.nodeStack.push(permittedParent);
 					this.tagNameStack.push(permittedParent[PropertySymbol.tagName]);
 					this.currentNode = permittedParent;
@@ -1068,11 +1069,11 @@ export default class HTMLParser {
 					}
 					this.fastAppendElement(body, nextElement);
 				} else {
-					this.fastAppendElement(this.currentNode!, nextElement);
+					this.fastAppendElement(this.getInsertionParent(), nextElement);
 				}
 			}
 		} else {
-			this.fastAppendElement(this.currentNode!, nextElement);
+			this.fastAppendElement(this.getInsertionParent(), nextElement);
 		}
 
 		// Sets the new element as the current node.
@@ -1170,9 +1171,9 @@ export default class HTMLParser {
 				beforeNode = body;
 			}
 
-			this.currentNode![PropertySymbol.insertBefore](commentNode, beforeNode, true);
+			this.getInsertionParent()[PropertySymbol.insertBefore](commentNode, beforeNode, true);
 		} else {
-			this.currentNode![PropertySymbol.appendChild](commentNode, true);
+			this.getInsertionParent()[PropertySymbol.appendChild](commentNode, true);
 		}
 
 		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
@@ -1272,10 +1273,10 @@ export default class HTMLParser {
 			) {
 				body[PropertySymbol.appendChild](rawTextElement!, true);
 			} else {
-				this.currentNode[PropertySymbol.appendChild](rawTextElement!, true);
+				this.getInsertionParent()[PropertySymbol.appendChild](rawTextElement!, true);
 			}
 		} else {
-			this.currentNode[PropertySymbol.appendChild](rawTextElement!, true);
+			this.getInsertionParent()[PropertySymbol.appendChild](rawTextElement!, true);
 		}
 	}
 
@@ -1365,5 +1366,16 @@ export default class HTMLParser {
 			publicId,
 			systemId
 		};
+	}
+
+	/**
+	 * Returns the node that parsed children should be inserted into.
+	 *
+	 * Children of <template> are inserted into its content fragment.
+	 *
+	 * @returns Node.
+	 */
+	private getInsertionParent(): Node {
+		return (<HTMLTemplateElement>this.currentNode)[PropertySymbol.content] ?? this.currentNode!;
 	}
 }

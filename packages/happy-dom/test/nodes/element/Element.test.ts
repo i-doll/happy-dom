@@ -1319,14 +1319,15 @@ describe('Element', () => {
 			);
 		});
 
-		it('Inserts into the content of a <template> target.', () => {
+		it('Inserts into the own children of a <template> target, not its content.', () => {
 			const template = <HTMLTemplateElement>document.createElement('template');
 			document.body.appendChild(template);
 
 			template.insertAdjacentHTML('beforeend', '<div>x</div>');
 
-			expect(template.content.childNodes.length).toBe(1);
-			expect((<Element>template.content.firstChild).outerHTML).toBe('<div>x</div>');
+			expect(template.content.childNodes.length).toBe(0);
+			expect(template.childNodes.length).toBe(1);
+			expect((<Element>template.firstChild).outerHTML).toBe('<div>x</div>');
 		});
 	});
 
