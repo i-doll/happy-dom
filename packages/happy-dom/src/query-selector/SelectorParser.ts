@@ -459,7 +459,7 @@ export default class SelectorParser {
 	 * @returns Attribute RegExp.
 	 */
 	private getAttributeRegExp(attribute: {
-		value?: string;
+		value: string;
 		operator?: string;
 		modifier?: string;
 	}): RegExp | null {
