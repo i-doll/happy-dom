@@ -53,7 +53,7 @@ export default class ResponseCache implements IResponseCache {
 					}
 				}
 				if (isMatch) {
-					if (entry.expires && entry.expires < Date.now()) {
+					if (entry.expires && entry.expires <= Date.now()) {
 						if (entry.lastModified) {
 							entry.state = CachedResponseStateEnum.stale;
 						} else if (!entry.etag) {
@@ -207,7 +207,7 @@ export default class ResponseCache implements IResponseCache {
 		// serves it as stale and it gets revalidated.
 		if (
 			!cachedResponse.etag &&
-			(!cachedResponse.expires || (cachedResponse.expires < now && !cachedResponse.lastModified))
+			(!cachedResponse.expires || (cachedResponse.expires <= now && !cachedResponse.lastModified))
 		) {
 			const entries = this.#entries.get(url);
 			if (entries) {
