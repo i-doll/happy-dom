@@ -1047,15 +1047,23 @@ export default class HTMLParser {
 			}
 		}
 
+		// Elements in the SVG namespace can be self-closed (e.g. "/>"), which closes them immediately
+		// below without reaching parseRawTextElementContent(). "/>" is ignored in the HTML namespace.
+		const isSelfClosedForeignElement =
+			isSelfClosed && nextElement[PropertySymbol.namespaceURI] === NamespaceURI.svg;
+
 		// Appends the new element to its parent
 		if (this.documentStructure) {
 			const { documentElement, head, body } = this.documentStructure.nodes;
 			const level = this.documentStructure.level;
 
 			// Raw text elements (e.g. <script>) should be appended after the raw text has been added as content to the element.
+			// Self-closed foreign raw text elements (e.g. "<style/>" in SVG) never get raw text content, so they are appended here.
 			// <html>, <head> and <body> are special elements with context constraints. They are already available in the document.
 			if (
-				(!config || config.contentModel !== HTMLElementConfigContentModelEnum.rawText) &&
+				(!config ||
+					config.contentModel !== HTMLElementConfigContentModelEnum.rawText ||
+					isSelfClosedForeignElement) &&
 				nextElement !== documentElement &&
 				nextElement !== head &&
 				nextElement !== body
@@ -1094,11 +1102,9 @@ export default class HTMLParser {
 			}
 
 			// Check if the tag is a void element and should be closed immediately.
-			// Elements in the SVG namespace can be self-closed (e.g. "/>").
-			// "/>" will be ignored in the HTML namespace.
 			if (
 				config?.contentModel === HTMLElementConfigContentModelEnum.noDescendants ||
-				(isSelfClosed && nextElement[PropertySymbol.namespaceURI] === NamespaceURI.svg)
+				isSelfClosedForeignElement
 			) {
 				this.nodeStack.pop();
 				this.tagNameStack.pop();
