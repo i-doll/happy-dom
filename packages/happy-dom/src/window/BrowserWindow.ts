@@ -59,6 +59,7 @@ import StorageEvent from '../event/events/StorageEvent.js';
 import SubmitEvent from '../event/events/SubmitEvent.js';
 import TouchEvent from '../event/events/TouchEvent.js';
 import WheelEvent from '../event/events/WheelEvent.js';
+import PageTransitionEvent from '../event/events/PageTransitionEvent.js';
 import type DOMException from '../exception/DOMException.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import type AbortController from '../fetch/AbortController.js';
@@ -618,7 +619,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly MutationEvent: typeof Event;
 	public declare readonly OfflineAudioCompletionEvent: typeof Event;
 	public declare readonly OverconstrainedError: typeof Event;
-	public declare readonly PageTransitionEvent: typeof Event;
+	public declare readonly PageTransitionEvent: typeof PageTransitionEvent;
 	public declare readonly PaymentRequestUpdateEvent: typeof Event;
 	public declare readonly RelatedEvent: typeof Event;
 	public declare readonly RTCDataChannelEvent: typeof Event;
@@ -3429,7 +3430,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		MutationEvent: Event,
 		OfflineAudioCompletionEvent: Event,
 		OverconstrainedError: Event,
-		PageTransitionEvent: Event,
+		PageTransitionEvent,
 		PaymentRequestUpdateEvent: Event,
 		RelatedEvent: Event,
 		RTCDataChannelEvent: Event,
