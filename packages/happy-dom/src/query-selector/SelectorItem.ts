@@ -11,6 +11,7 @@ import NamespaceURI from '../config/NamespaceURI.js';
 import type ShadowRoot from '../nodes/shadow-root/ShadowRoot.js';
 import type { TGlobalMatchFunction } from './TGlobalMatchFunction.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
+import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
 
 const SIBLING_INDEX_CACHE = new WeakMap<
 	Element[],
@@ -463,7 +464,9 @@ export default class SelectorItem {
 					? 10
 					: -1;
 			case 'disabled':
-				return 'disabled' in element && element.hasAttribute('disabled') ? 10 : -1;
+				return 'disabled' in element && HTMLElementUtility.isEffectivelyDisabled(element)
+					? 10
+					: -1;
 			case 'empty':
 				return !element[PropertySymbol.elementArray].length ? 10 : -1;
 			case 'root': {
