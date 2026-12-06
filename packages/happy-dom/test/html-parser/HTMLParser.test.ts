@@ -3,6 +3,9 @@ import Window from '../../src/window/Window.js';
 import type Document from '../../src/nodes/document/Document.js';
 import Node from '../../src/nodes/node/Node.js';
 import type HTMLElement from '../../src/nodes/html-element/HTMLElement.js';
+import type HTMLSelectElement from '../../src/nodes/html-select-element/HTMLSelectElement.js';
+import type Element from '../../src/nodes/element/Element.js';
+import type HTMLInputElement from '../../src/nodes/html-input-element/HTMLInputElement.js';
 import NamespaceURI from '../../src/config/NamespaceURI.js';
 import type DocumentType from '../../src/nodes/document-type/DocumentType.js';
 import HTMLSerializer from '../../src/html-serializer/HTMLSerializer.js';
@@ -121,6 +124,19 @@ describe('HTMLParser', () => {
 			expect(result.childNodes.length).toBe(1);
 			expect((<HTMLElement>result.childNodes[0]).tagName).toBe('DIV');
 			expect((<HTMLElement>result.childNodes[0]).id).toBe('æøåÆØÅ');
+		});
+
+		it('Parses text containing "-->" outside of a comment.', () => {
+			const result = new HTMLParser(window).parse(
+				'<pre><code>a -->(b) c ---> d</code></pre><p>-->x</p>'
+			);
+
+			expect(result.childNodes.length).toBe(2);
+			expect(result.childNodes[0].textContent).toBe('a -->(b) c ---> d');
+			expect(result.childNodes[1].textContent).toBe('-->x');
+			expect(new HTMLSerializer().serializeToString(result)).toBe(
+				'<pre><code>a --&gt;(b) c ---&gt; d</code></pre><p>--&gt;x</p>'
+			);
 		});
 
 		it('Parses comments containing "<!--" in their data.', () => {
@@ -432,6 +448,40 @@ describe('HTMLParser', () => {
 			);
 		});
 
+		it('Ends script and style elements at their end tag when "<" and other characters come right before it.', () => {
+			const result = new HTMLParser(window).parse(
+				'<div><script>x=a<b;</script ><style>a<<b</STYLE><p></p></div>'
+			);
+			const div = result.children[0];
+
+			expect(div.children.length).toBe(3);
+			expect(div.children[0].tagName).toBe('SCRIPT');
+			expect(div.children[0].textContent).toBe('x=a<b;');
+			expect(div.children[1].tagName).toBe('STYLE');
+			expect(div.children[1].textContent).toBe('a<<b');
+			expect(div.children[2].tagName).toBe('P');
+
+			const result2 = <Document>(
+				new HTMLParser(window).parse(
+					'<script>a<Z</script><p id="after"></p>',
+					document.implementation.createHTMLDocument()
+				)
+			);
+
+			expect(result2.querySelector('script')?.textContent).toBe('a<Z');
+			expect(result2.getElementById('after')).not.toBe(null);
+
+			// Text that only looks like the end tag doesn't end the element.
+			const result3 = new HTMLParser(window).parse(
+				'<script>a<b</scriptx</script><script>a<b< /script></script><style>a<b</script></style>'
+			);
+
+			expect(result3.children.length).toBe(3);
+			expect(result3.children[0].textContent).toBe('a<b</scriptx');
+			expect(result3.children[1].textContent).toBe('a<b< /script>');
+			expect(result3.children[2].textContent).toBe('a<b</script>');
+		});
+
 		it('Does not parse the content of script and style elements.', () => {
 			const result = new HTMLParser(window).parse(
 				`<div>
@@ -470,6 +520,51 @@ describe('HTMLParser', () => {
 			expect((<HTMLElement>root2.children[0].children[1].children[0]).innerText).toBe(
 				'var vars = []; for (var i=0;i<vars.length;i++) {}'
 			);
+		});
+
+		it('Does not lose a <style> or <script> element (or its following siblings) inside an SVG.', () => {
+			const result = new HTMLParser(window).parse(
+				`<div>
+					<svg xmlns="${NamespaceURI.svg}">
+						<style>.a{fill:red}</style>
+						<g><rect x="1" y="2" width="3" height="4"></rect></g>
+					</svg>
+				</div>`
+			);
+			const svg = result.children[0].children[0];
+
+			expect(svg.children.length).toBe(2);
+			expect(svg.children[0].tagName).toBe('style');
+			expect(svg.children[0].textContent).toBe('.a{fill:red}');
+			expect(svg.children[1].tagName).toBe('g');
+		});
+
+		it('Does not lose a self-closed <style> or <script> element inside an SVG.', () => {
+			const result = new HTMLParser(window).parse(
+				`<div>
+					<svg xmlns="${NamespaceURI.svg}">
+						<style/>
+						<g><rect x="1" y="2" width="3" height="4"></rect></g>
+					</svg>
+				</div>`
+			);
+			const svg = result.children[0].children[0];
+
+			expect(svg.children.length).toBe(2);
+			expect(svg.children[0].tagName).toBe('style');
+			expect(svg.children[1].tagName).toBe('g');
+
+			const doc = <Document>(
+				new HTMLParser(window).parse(
+					`<html><body><svg><style/><g></g></svg></body></html>`,
+					document.implementation.createHTMLDocument()
+				)
+			);
+			const docSVG = doc.body.children[0];
+
+			expect(docSVG.children.length).toBe(2);
+			expect(docSVG.children[0].tagName).toBe('style');
+			expect(docSVG.children[1].tagName).toBe('g');
 		});
 
 		it('Handles unclosed regular elements.', () => {
@@ -986,6 +1081,27 @@ describe('HTMLParser', () => {
 			expect(new HTMLSerializer().serializeToString(result)).toBe(`<span>1 &gt; 0</span>`);
 		});
 
+		it('Parses "<" followed by a digit as text instead of a tag.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<p>text <3 more</p>';
+
+			const p = <HTMLElement>container.childNodes[0];
+
+			expect(p.childNodes.length).toBe(1);
+			expect(p.childNodes[0].nodeType).toBe(NodeTypeEnum.textNode);
+			expect(p.childNodes[0].textContent).toBe('text <3 more');
+		});
+
+		it('Parses "<" followed by a non-letter as text, but still parses tags starting with a letter followed by a digit.', () => {
+			const result = new HTMLParser(window).parse(
+				'<div><3 and <9lives are text</div><h1>Heading</h1>'
+			);
+
+			expect(new HTMLSerializer().serializeToString(result)).toBe(
+				'<div>&lt;3 and &lt;9lives are text</div><h1>Heading</h1>'
+			);
+		});
+
 		it('Parses malformed attributes.', () => {
 			const result = new HTMLParser(window).parse(
 				`
@@ -1263,6 +1379,32 @@ describe('HTMLParser', () => {
 			);
 
 			expect(new HTMLSerializer().serializeToString(result)).toBe('<div>Test</div>');
+		});
+
+		it('Syncs <select>.selectedIndex for a parser-set <option selected> during a full document parse.', () => {
+			const result = <Document>(
+				new HTMLParser(window).parse(
+					'<html><body><select id="s"><option value="a" selected>a</option><option value="b">b</option></select></body></html>',
+					document.implementation.createHTMLDocument()
+				)
+			);
+			const select = <HTMLSelectElement>result.querySelector('#s');
+
+			expect(select.value).toBe('a');
+			expect(select.selectedIndex).toBe(0);
+		});
+
+		it('Selects the parser-set <option selected> when it sits at index >= 2 in a single-selection <select>.', () => {
+			const result = <Document>(
+				new HTMLParser(window).parse(
+					'<html><body><select id="s"><option value="a">a</option><option value="b">b</option><option value="c" selected>c</option></select></body></html>',
+					document.implementation.createHTMLDocument()
+				)
+			);
+			const select = <HTMLSelectElement>result.querySelector('#s');
+
+			expect(select.value).toBe('c');
+			expect(select.selectedIndex).toBe(2);
 		});
 
 		it('Handles multiple <!DOCTYPE>.', () => {
@@ -2354,6 +2496,54 @@ describe('HTMLParser', () => {
 			expect(styleHost.children.length).toBe(1);
 			expect(styleHost.children[0].tagName).toBe('STYLE');
 			expect(styleHost.children[0].textContent).toBe('.a { color: red; }');
+		});
+
+		it('Keeps only the last checked radio button within a name group.', () => {
+			const result = new HTMLParser(window).parse(
+				'<input type="radio" name="g" checked><input type="radio" name="g" checked>'
+			);
+			const radios = <HTMLInputElement[]>(<Element>result).querySelectorAll('input');
+			expect(radios[0].checked).toBe(false);
+			expect(radios[1].checked).toBe(true);
+		});
+
+		it('Does not affect radio buttons in different name groups.', () => {
+			const result = new HTMLParser(window).parse(
+				'<input type="radio" name="a" checked><input type="radio" name="b" checked>'
+			);
+			const radios = <HTMLInputElement[]>(<Element>result).querySelectorAll('input');
+			expect(radios[0].checked).toBe(true);
+			expect(radios[1].checked).toBe(true);
+		});
+
+		it('Scopes radio button groups per form.', () => {
+			const result = new HTMLParser(window).parse(
+				`<form>
+					<input type="radio" name="g" checked>
+				</form>
+				<form>
+					<input type="radio" name="g" checked>
+				</form>`
+			);
+			const radios = <HTMLInputElement[]>(<Element>result).querySelectorAll('input');
+			expect(radios[0].checked).toBe(true);
+			expect(radios[1].checked).toBe(true);
+		});
+
+		it('Unchecks an already checked radio button elsewhere in the form when parsing into a live container (e.g. innerHTML).', () => {
+			const form = <Element>new HTMLParser(window).parse(
+				`<form>
+					<input type="radio" name="g" checked>
+					<div></div>
+				</form>`
+			);
+			const container = <Element>form.querySelector('div');
+
+			new HTMLParser(window).parse('<input type="radio" name="g" checked>', container);
+
+			const radios = <HTMLInputElement[]>form.querySelectorAll('input');
+			expect(radios[0].checked).toBe(false);
+			expect(radios[1].checked).toBe(true);
 		});
 	});
 });

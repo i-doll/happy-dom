@@ -127,6 +127,10 @@ export default class HTMLLinkElement extends HTMLElement {
 	 * @returns Href.
 	 */
 	public get href(): string {
+		// Node's util.inspect() calls this getter on the prototype when checking for URLs (#1938).
+		if (Object.hasOwn(this, 'constructor')) {
+			return '';
+		}
 		if (!this.hasAttribute('href')) {
 			return '';
 		}
@@ -530,7 +534,7 @@ export default class HTMLLinkElement extends HTMLElement {
 		} else {
 			const styleSheet = new this[PropertySymbol.ownerDocument][
 				PropertySymbol.window
-			].CSSStyleSheet();
+			].CSSStyleSheet({ href: absoluteURL });
 			styleSheet.replaceSync(response!.content);
 			this[PropertySymbol.sheet] = styleSheet;
 

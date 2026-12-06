@@ -191,6 +191,38 @@ describe('ParentNodeUtility', () => {
 			expect(div.getElementsByClassName(unicodeClassName)[0]).toBe(element);
 			expect(document.getElementsByClassName(unicodeClassName)[0]).toBe(element);
 		});
+
+		it('Matches class names that are not valid CSS identifiers.', () => {
+			document.body.innerHTML = `
+				<div id="t" class="md:flex w-1/2 1x"></div>
+				<p id="decoy" class="a b"></p>
+				<span id="dot" class="a.b"></span>
+			`;
+
+			expect([...document.getElementsByClassName('md:flex')].map((e) => e.id)).toEqual(['t']);
+			expect([...document.getElementsByClassName('w-1/2')].map((e) => e.id)).toEqual(['t']);
+			expect([...document.getElementsByClassName('1x')].map((e) => e.id)).toEqual(['t']);
+		});
+
+		it('Compares "a.b" as a single class name, not as two classes.', () => {
+			document.body.innerHTML = `
+				<div id="t" class="md:flex w-1/2 1x"></div>
+				<p id="decoy" class="a b"></p>
+				<span id="dot" class="a.b"></span>
+			`;
+
+			expect([...document.getElementsByClassName('a.b')].map((e) => e.id)).toEqual(['dot']);
+			expect([...document.getElementsByClassName('a b')].map((e) => e.id)).toEqual(['decoy']);
+		});
+
+		it('Returns an empty collection for an empty class name.', () => {
+			document.body.innerHTML = '<div id="t" class="md:flex"></div>';
+
+			const elements = document.getElementsByClassName('');
+
+			expect(elements instanceof HTMLCollection).toBe(true);
+			expect(elements.length).toBe(0);
+		});
 	});
 
 	describe('getElementsByTagName()', () => {
@@ -297,6 +329,41 @@ describe('ParentNodeUtility', () => {
 			expect(elementsByTagName.length).toBe(2);
 			expect(elementsByTagName[0]).toBe(div1);
 			expect(elementsByTagName[1]).toBe(div3);
+		});
+
+		it('Matches the local name of prefixed elements.', () => {
+			const parent = document.createElement('div');
+			const element1 = document.createElementNS('urn:a', 'a:item');
+			const element2 = document.createElementNS('urn:b', 'b:item');
+			const element3 = document.createElementNS('urn:b', 'item');
+
+			parent.appendChild(element1);
+			element1.appendChild(element2);
+			parent.appendChild(element3);
+
+			const elementsByTagName = ParentNodeUtility.getElementsByTagNameNS(parent, 'urn:b', 'item');
+
+			expect(elementsByTagName.length).toBe(2);
+			expect(elementsByTagName[0]).toBe(element2);
+			expect(elementsByTagName[1]).toBe(element3);
+			expect(ParentNodeUtility.getElementsByTagNameNS(parent, 'urn:b', 'b:item').length).toBe(0);
+		});
+
+		it('Returns elements for the requested namespace when called with the same tag name and different namespaces.', () => {
+			const parent = document.createElement('div');
+			const element1 = document.createElementNS('urn:a', 'item');
+			const element2 = document.createElementNS('urn:b', 'item');
+
+			parent.appendChild(element1);
+			parent.appendChild(element2);
+
+			const elementsInA = ParentNodeUtility.getElementsByTagNameNS(parent, 'urn:a', 'item');
+			const elementsInB = ParentNodeUtility.getElementsByTagNameNS(parent, 'urn:b', 'item');
+
+			expect(elementsInA.length).toBe(1);
+			expect(elementsInA[0]).toBe(element1);
+			expect(elementsInB.length).toBe(1);
+			expect(elementsInB[0]).toBe(element2);
 		});
 
 		it('Returns all elements when tag name is *.', () => {

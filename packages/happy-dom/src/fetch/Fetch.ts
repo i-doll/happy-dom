@@ -15,6 +15,7 @@ import type { Socket } from 'net';
 import Stream from 'stream';
 import DataURIParser from './data-uri/DataURIParser.js';
 import FetchCORSUtility from './utilities/FetchCORSUtility.js';
+import BrowserFrameURL from '../browser/utilities/BrowserFrameURL.js';
 import Request from './Request.js';
 import Response from './Response.js';
 import type Event from '../event/Event.js';
@@ -31,10 +32,12 @@ import { Buffer } from 'buffer';
 import FetchBodyUtility from './utilities/FetchBodyUtility.js';
 import type IFetchInterceptor from './types/IFetchInterceptor.js';
 import VirtualServerUtility from './utilities/VirtualServerUtility.js';
+import type ICacheablePreflightRequest from './cache/preflight/ICacheablePreflightRequest.js';
 import PreloadUtility from './preload/PreloadUtility.js';
 import type IFetchRequestHeaders from './types/IFetchRequestHeaders.js';
 
 const LAST_CHUNK = Buffer.from('0\r\n\r\n');
+const REQUEST_BODY_CHUNK_SIZE = 65536;
 
 /**
  * Handles fetch requests.
@@ -64,8 +67,11 @@ export default class Fetch {
 	private disableCache: boolean;
 	private disableSameOriginPolicy: boolean;
 	private disablePreload: boolean;
+	private onRequestProgress: ((transmitted: number) => void) | null;
+	private onRequestEnd: ((transmitted: number) => void) | null;
 	#browserFrame: IBrowserFrame;
 	#window: BrowserWindow;
+	#origin: string | null = null;
 	#unfilteredHeaders: Headers | null = null;
 
 	/**
@@ -82,6 +88,8 @@ export default class Fetch {
 	 * @param [options.disableSameOriginPolicy] Disables the Same-Origin policy.
 	 * @param [options.unfilteredHeaders] Unfiltered headers - necessary for preflight requests.
 	 * @param [options.disablePreload] Disables the use of preloaded responses.
+	 * @param [options.onRequestProgress] Callback invoked with the number of request body bytes transmitted so far.
+	 * @param [options.onRequestEnd] Callback invoked when the request body has been fully transmitted.
 	 */
 	constructor(options: {
 		browserFrame: IBrowserFrame;
@@ -94,6 +102,8 @@ export default class Fetch {
 		disableSameOriginPolicy?: boolean;
 		unfilteredHeaders?: Headers;
 		disablePreload?: boolean;
+		onRequestProgress?: (transmitted: number) => void;
+		onRequestEnd?: (transmitted: number) => void;
 	}) {
 		this.#browserFrame = options.browserFrame;
 		this.#window = options.window;
@@ -114,6 +124,8 @@ export default class Fetch {
 		this.interceptor = this.#browserFrame.page.context.browser.settings.fetch.interceptor;
 		this.requestHeaders = this.#browserFrame.page.context.browser.settings.fetch.requestHeaders;
 		this.disablePreload = options.disablePreload ?? false;
+		this.onRequestProgress = options.onRequestProgress ?? null;
+		this.onRequestEnd = options.onRequestEnd ?? null;
 	}
 
 	/**
@@ -129,7 +141,19 @@ export default class Fetch {
 			);
 		}
 
-		FetchRequestReferrerUtility.prepareRequest(new URL(this.#window.location.href), this.request);
+		const originURL = BrowserFrameURL.getWindowURL(this.#browserFrame, this.#window);
+		const origin = BrowserFrameURL.getWindowOrigin(this.#browserFrame, this.#window);
+
+		if (!originURL || !origin) {
+			throw new this.#window.DOMException(
+				`Failed to perform request to "${this.request.url}": The window is no longer active.`,
+				DOMExceptionNameEnum.invalidStateError
+			);
+		}
+
+		this.#origin = origin;
+
+		FetchRequestReferrerUtility.prepareRequest(originURL, this.request);
 
 		if (this.requestHeaders) {
 			for (const header of this.requestHeaders) {
@@ -154,6 +178,7 @@ export default class Fetch {
 			});
 			this.#browserFrame[PropertySymbol.asyncTaskManager].endTask(taskID);
 			if (response instanceof Response) {
+				this.completeRequestBodyWithoutNetwork();
 				return response;
 			}
 		}
@@ -182,17 +207,15 @@ export default class Fetch {
 						request: this.request
 					})
 				: undefined;
+			this.completeRequestBodyWithoutNetwork();
 			return interceptedResponse instanceof Response ? interceptedResponse : this.response;
 		}
 
 		// Security check for "https" to "http" requests.
-		if (
-			this.request[PropertySymbol.url].protocol === 'http:' &&
-			this.#window.location.protocol === 'https:'
-		) {
+		if (this.request[PropertySymbol.url].protocol === 'http:' && originURL.protocol === 'https:') {
 			throw new this.#window.DOMException(
 				`Mixed Content: The page at '${
-					this.#window.location.href
+					originURL.href
 				}' was loaded over HTTPS, but requested an insecure XMLHttpRequest endpoint '${
 					this.request.url
 				}'. This request has been blocked; the content must be served over HTTPS.`,
@@ -204,6 +227,7 @@ export default class Fetch {
 			const cachedResponse = await this.getCachedResponse();
 
 			if (cachedResponse) {
+				this.completeRequestBodyWithoutNetwork();
 				return cachedResponse;
 			}
 		}
@@ -222,6 +246,7 @@ export default class Fetch {
 				this.#window.document[PropertySymbol.preloads].delete(preloadKey);
 
 				if (preloadEntry.response) {
+					this.completeRequestBodyWithoutNetwork();
 					return preloadEntry.response;
 				}
 
@@ -230,6 +255,7 @@ export default class Fetch {
 
 				this.#browserFrame[PropertySymbol.asyncTaskManager].endTask(taskID);
 
+				this.completeRequestBodyWithoutNetwork();
 				return response;
 			}
 		}
@@ -237,6 +263,7 @@ export default class Fetch {
 		const virtualServerResponse = await this.getVirtualServerResponse();
 
 		if (virtualServerResponse) {
+			this.completeRequestBodyWithoutNetwork();
 			return virtualServerResponse;
 		}
 
@@ -308,7 +335,8 @@ export default class Fetch {
 					const response = new this.#window.Response(body, {
 						status: validateResponse.status,
 						statusText: validateResponse.statusText,
-						headers: validateResponse.headers
+						headers: validateResponse.headers,
+						[PropertySymbol.skipStatusValidation]: true
 					});
 					(<string>response.url) = validateResponse.url;
 					response[PropertySymbol.cachedResponse] = cachedResponse;
@@ -335,7 +363,8 @@ export default class Fetch {
 		const response = new this.#window.Response(cachedResponse.response.body, {
 			status: cachedResponse.response.status,
 			statusText: cachedResponse.response.statusText,
-			headers: cachedResponse.response.headers
+			headers: cachedResponse.response.headers,
+			[PropertySymbol.skipStatusValidation]: true
 		});
 		(<string>response.url) = cachedResponse.response.url;
 		response[PropertySymbol.cachedResponse] = cachedResponse;
@@ -441,32 +470,29 @@ export default class Fetch {
 	 * @returns True if it complies with the policy.
 	 */
 	private async compliesWithCrossOriginPolicy(): Promise<boolean> {
+		const origin = this.#origin!;
+
 		if (
 			this.disableSameOriginPolicy ||
-			!FetchCORSUtility.isCORS(this.#window.location.href, this.request[PropertySymbol.url])
+			!FetchCORSUtility.isCORS(origin, this.request[PropertySymbol.url])
 		) {
 			return true;
 		}
 
-		const cachedPreflightResponse = this.#browserFrame.page.context.preflightResponseCache.get(
-			this.request
-		);
+		if (!FetchCORSUtility.isPreflightRequired(this.request)) {
+			return true;
+		}
 
-		if (cachedPreflightResponse) {
-			if (
-				cachedPreflightResponse.allowOrigin !== '*' &&
-				cachedPreflightResponse.allowOrigin !== this.#window.location.origin
-			) {
-				return false;
-			}
+		const preflightResponseCache = this.#browserFrame.page.context.preflightResponseCache;
+		const cacheableRequest: ICacheablePreflightRequest = {
+			url: this.request.url,
+			method: this.request.method,
+			origin,
+			credentials: this.request.credentials,
+			headers: this.request.headers
+		};
 
-			if (
-				cachedPreflightResponse.allowMethods.length !== 0 &&
-				!cachedPreflightResponse.allowMethods.includes(this.request.method)
-			) {
-				return false;
-			}
-
+		if (preflightResponseCache.matches(cacheableRequest)) {
 			return true;
 		}
 
@@ -478,7 +504,7 @@ export default class Fetch {
 
 		const corsHeaders = new this.#window.Headers({
 			'Access-Control-Request-Method': this.request.method,
-			Origin: this.#window.location.origin
+			Origin: origin
 		});
 
 		if (requestHeaders.length > 0) {
@@ -510,7 +536,7 @@ export default class Fetch {
 			return false;
 		}
 
-		if (allowOrigin !== '*' && allowOrigin !== this.#window.location.origin) {
+		if (allowOrigin !== '*' && allowOrigin !== origin) {
 			return false;
 		}
 
@@ -531,7 +557,36 @@ export default class Fetch {
 
 		// TODO: Add support for more Access-Control-Allow-* headers.
 
+		preflightResponseCache.add(cacheableRequest, {
+			status: response.status,
+			url: response.url,
+			headers: response.headers
+		});
+
 		return true;
+	}
+
+	/**
+	 * Checks if the response complies with the Cross-Origin policy.
+	 *
+	 * Only simple requests are validated here, as requests that require a preflight have already had
+	 * their origin validated by the preflight response.
+	 *
+	 * @param responseHeaders Response headers.
+	 * @returns True if it complies with the policy.
+	 */
+	private compliesWithCrossOriginResponsePolicy(responseHeaders: Headers): boolean {
+		if (
+			this.disableSameOriginPolicy ||
+			!FetchCORSUtility.isCORS(this.#origin!, this.request[PropertySymbol.url]) ||
+			FetchCORSUtility.isPreflightRequired(this.request)
+		) {
+			return true;
+		}
+
+		const allowOrigin = responseHeaders.get('Access-Control-Allow-Origin');
+
+		return allowOrigin === '*' || allowOrigin === this.#origin;
 	}
 
 	/**
@@ -555,6 +610,7 @@ export default class Fetch {
 				if (
 					!this.disableCache &&
 					response instanceof Response &&
+					response.type !== 'opaqueredirect' &&
 					this.#browserFrame.page &&
 					this.#browserFrame.page.context
 				) {
@@ -579,7 +635,11 @@ export default class Fetch {
 					interceptedResponse instanceof Response ? interceptedResponse : response;
 
 				// The browser outputs errors to the console when the response is not ok.
-				if (returnResponse instanceof Response && !returnResponse.ok) {
+				if (
+					returnResponse instanceof Response &&
+					!returnResponse.ok &&
+					returnResponse.type !== 'opaqueredirect'
+				) {
 					this.#browserFrame.page.console.error(
 						`${this.request.method} ${this.request.url} ${returnResponse.status} (${returnResponse.statusText})`
 					);
@@ -592,6 +652,12 @@ export default class Fetch {
 				reject(error);
 			};
 
+			// The signal can be aborted while send() awaits, before the listener below is added.
+			if (this.request.signal[PropertySymbol.aborted]) {
+				this.abort(this.request.signal[PropertySymbol.reason]);
+				return;
+			}
+
 			this.request.signal.addEventListener('abort', this.listeners.onSignalAbort);
 
 			const send = (this.request[PropertySymbol.url].protocol === 'https:' ? HTTPS : HTTP).request;
@@ -600,6 +666,7 @@ export default class Fetch {
 				headers: FetchRequestHeaderUtility.getRequestHeaders({
 					browserFrame: this.#browserFrame,
 					window: this.#window,
+					origin: this.#origin!,
 					request: this.request,
 					baseHeaders: this.#unfilteredHeaders
 				}),
@@ -620,16 +687,50 @@ export default class Fetch {
 			this.nodeRequest.on('socket', this.onSocket.bind(this));
 			this.nodeRequest.on('response', this.onResponse.bind(this));
 
+			const onPipelineComplete = (error: NodeJS.ErrnoException | null): void => {
+				if (error) {
+					this.onError(error);
+				}
+			};
+
 			if (this.request.body === null) {
 				this.nodeRequest.end();
-			} else {
-				Stream.pipeline(this.request.body, this.nodeRequest, (error) => {
-					if (error) {
-						this.onError(error);
+			} else if (this.onRequestProgress || this.onRequestEnd) {
+				const onRequestProgress = this.onRequestProgress;
+				let transmitted = 0;
+				this.nodeRequest.once('finish', () => this.onRequestEnd?.(transmitted));
+
+				// The body is split into socket sized chunks, so that progress is reported while it is transmitted.
+				const counter = new Stream.Transform({
+					transform(chunk: Buffer, _encoding, callback) {
+						for (let offset = 0; offset < chunk.length; offset += REQUEST_BODY_CHUNK_SIZE) {
+							this.push(chunk.subarray(offset, offset + REQUEST_BODY_CHUNK_SIZE));
+						}
+						callback();
 					}
 				});
+
+				counter.on('data', (chunk: Buffer) => {
+					transmitted += chunk.length;
+					if (onRequestProgress) {
+						onRequestProgress(transmitted);
+					}
+				});
+
+				Stream.pipeline(this.request.body, counter, this.nodeRequest, onPipelineComplete);
+			} else {
+				Stream.pipeline(this.request.body, this.nodeRequest, onPipelineComplete);
 			}
 		});
+	}
+
+	/**
+	 * Signals that a request body was handled by a fetch path that did not use the network.
+	 */
+	private completeRequestBodyWithoutNetwork(): void {
+		if (this.request.body !== null) {
+			this.onRequestEnd?.(this.request[PropertySymbol.contentLength] ?? 0);
+		}
 	}
 
 	/**
@@ -762,6 +863,22 @@ export default class Fetch {
 			return;
 		}
 
+		// A redirect that was followed has already been validated by the Fetch instance that performed
+		// it, so only responses read directly off the wire are validated here.
+		if (!this.compliesWithCrossOriginResponsePolicy(this.responseHeaders)) {
+			this.finalizeRequest();
+			this.#browserFrame.page.console.warn(
+				`Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at "${this.request.url}".`
+			);
+			this.reject!(
+				new this.#window.DOMException(
+					`Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at "${this.request.url}".`,
+					DOMExceptionNameEnum.networkError
+				)
+			);
+			return;
+		}
+
 		nodeResponse.once('end', () =>
 			this.request.signal.removeEventListener('abort', this.listeners.onSignalAbort)
 		);
@@ -775,7 +892,8 @@ export default class Fetch {
 		const responseOptions = {
 			status: nodeResponse.statusCode,
 			statusText: nodeResponse.statusMessage,
-			headers: this.responseHeaders
+			headers: this.responseHeaders,
+			[PropertySymbol.skipStatusValidation]: true
 		};
 
 		const contentEncodingHeader = this.responseHeaders.get('Content-Encoding');
@@ -918,9 +1036,21 @@ export default class Fetch {
 					)
 				);
 				return true;
-			case 'manual':
-				// Nothing to do
-				return false;
+			case 'manual': {
+				// A "manual" redirect produces an opaque-redirect filtered response:
+				// status 0, empty status text, empty headers and a null body. Only the
+				// URL list is preserved, so "url" still reflects the requested URL.
+				// @see https://fetch.spec.whatwg.org/#concept-filtered-response-opaque-redirect
+				this.finalizeRequest();
+				this.response = new this.#window.Response(null, {
+					status: 0,
+					[PropertySymbol.skipStatusValidation]: true
+				});
+				(<string>this.response.type) = 'opaqueredirect';
+				(<string>this.response.url) = this.request.url;
+				this.resolve!(this.response);
+				return true;
+			}
 			case 'follow':
 				const locationHeader = responseHeaders.get('Location');
 				const shouldBecomeGetRequest =
@@ -977,7 +1107,7 @@ export default class Fetch {
 				if (
 					this.request.credentials === 'omit' ||
 					(this.request.credentials === 'same-origin' &&
-						FetchCORSUtility.isCORS(this.#window.location.href, locationURL))
+						FetchCORSUtility.isCORS(this.#origin!, locationURL))
 				) {
 					headers.delete('cookie');
 					headers.delete('cookie2');
@@ -1008,7 +1138,9 @@ export default class Fetch {
 					init: requestInit,
 					redirectCount: this.redirectCount + 1,
 					disableSameOriginPolicy: this.disableSameOriginPolicy,
-					contentType: !shouldBecomeGetRequest ? this.request[PropertySymbol.contentType] : null
+					contentType: !shouldBecomeGetRequest ? this.request[PropertySymbol.contentType] : null,
+					onRequestProgress: this.onRequestProgress ?? undefined,
+					onRequestEnd: this.onRequestEnd ?? undefined
 				});
 
 				this.finalizeRequest();

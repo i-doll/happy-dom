@@ -17,6 +17,7 @@ import Path from 'path';
 import '../types.d.js';
 import { fail } from 'node:assert';
 import { PropertySymbol } from '../../src/index.js';
+import type IRequestInit from '../../src/fetch/types/IRequestInit.js';
 
 const PLATFORM =
 	'X11; ' +
@@ -28,6 +29,7 @@ const PLATFORM =
 describe('SyncFetch', () => {
 	let browserFrame: IBrowserFrame;
 	let window: BrowserWindow;
+	let dateNow: number;
 
 	beforeEach(() => {
 		const browser = new Browser();
@@ -35,6 +37,10 @@ describe('SyncFetch', () => {
 
 		browserFrame = page.mainFrame;
 		window = page.mainFrame.window;
+
+		// Mock the clock so cache-expiry tests are deterministic instead of racing real time.
+		dateNow = Date.now();
+		vi.spyOn(Date, 'now').mockImplementation(() => dateNow);
 	});
 
 	afterEach(() => {
@@ -43,6 +49,27 @@ describe('SyncFetch', () => {
 	});
 
 	describe('send()', () => {
+		it('Excludes the fragment from a data URL response body.', () => {
+			const response = new SyncFetch({
+				browserFrame,
+				window,
+				url: 'data:text/plain,Hello%23World#fragment'
+			}).send();
+
+			expect(response.body!.toString()).toBe('Hello#World');
+			expect(response.headers.get('Content-Type')).toBe('text/plain');
+		});
+
+		it('Excludes the fragment before decoding a base64 data URL.', () => {
+			const response = new SyncFetch({
+				browserFrame,
+				window,
+				url: 'data:text/plain;base64,SGVsbG8=#fragment'
+			}).send();
+
+			expect(response.body!.toString()).toBe('Hello');
+		});
+
 		it('Rejects with error if url is protocol relative.', () => {
 			const url = '//example.com/';
 			let error: Error | null = null;
@@ -57,7 +84,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -82,7 +109,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -107,7 +134,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -184,7 +211,7 @@ describe('SyncFetch', () => {
 			expect(response.body!.toString()).toBe(responseText);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: { [k: string]: string } = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
@@ -321,7 +348,7 @@ describe('SyncFetch', () => {
 			expect(response.body!.toString()).toBe(responseText);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: { [k: string]: string } = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
@@ -421,13 +448,13 @@ describe('SyncFetch', () => {
 			expect(response.body!.toString()).toBe('intercepted text');
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: { [k: string]: string } = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
 
 			expect(headers).toEqual({
-				'Content-Type': 'text/plain'
+				'content-type': 'text/plain'
 			});
 		});
 
@@ -515,13 +542,13 @@ describe('SyncFetch', () => {
 			expect(response.body!.toString()).toBe(responseText);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: { [k: string]: string } = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
 
 			expect(headers).toEqual({
-				'Content-Type': 'text/plain'
+				'content-type': 'text/plain'
 			});
 		});
 
@@ -929,6 +956,352 @@ describe('SyncFetch', () => {
 			);
 		});
 
+		it('Caches the preflight response so that only one preflight request is sent for multiple cross-origin requests.', () => {
+			const originURL = 'http://localhost:8080';
+			browserFrame.url = originURL;
+			const url = 'http://other.origin.com/some/path';
+
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: args[1].includes('"method": "OPTIONS"')
+								? [
+										'Access-Control-Allow-Origin',
+										'*',
+										'Access-Control-Allow-Methods',
+										'POST',
+										'Access-Control-Allow-Headers',
+										'content-type',
+										'Access-Control-Max-Age',
+										'600'
+									]
+								: [],
+							data: ''
+						}
+					});
+				}
+			});
+
+			for (let i = 0; i < 2; i++) {
+				new SyncFetch({
+					browserFrame,
+					window,
+					url,
+					init: {
+						method: 'POST',
+						body: '{"foo": "bar"}',
+						headers: {
+							'Content-Type': 'application/json'
+						}
+					}
+				}).send();
+			}
+
+			expect(requestArgs.length, 'preflight + 2 post requests').toBe(3);
+		});
+
+		it('Does not preflight a cross-origin simple GET request.', () => {
+			const originURL = 'http://localhost:8080';
+			browserFrame.url = originURL;
+			const url = 'http://other.origin.com/some/path';
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: ['Access-Control-Allow-Origin', '*'],
+							data: ''
+						}
+					});
+				}
+			});
+
+			new SyncFetch({ browserFrame, window, url }).send();
+
+			expect(requestArgs).toEqual([
+				SyncFetchScriptBuilder.getScript({
+					url: new URL(url),
+					method: 'GET',
+					headers: {
+						Accept: '*/*',
+						Connection: 'close',
+						'User-Agent': window.navigator.userAgent,
+						'Accept-Encoding': 'gzip, deflate, br',
+						Origin: originURL,
+						Referer: originURL + '/'
+					}
+				})
+			]);
+		});
+
+		it.each<{
+			description: string;
+			init: IRequestInit;
+			method: string;
+		}>([
+			{ description: 'HEAD', init: { method: 'HEAD' }, method: 'HEAD' },
+			{
+				description: 'text/plain POST',
+				init: { method: 'POST', body: 'Hello world' },
+				method: 'POST'
+			},
+			{
+				description: 'application/x-www-form-urlencoded POST',
+				init: {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: 'name=Happy+DOM'
+				},
+				method: 'POST'
+			},
+			{
+				description: 'multipart/form-data POST',
+				init: {
+					method: 'POST',
+					headers: { 'Content-Type': 'multipart/form-data; boundary=boundary' },
+					body: '--boundary--'
+				},
+				method: 'POST'
+			}
+		])('Does not preflight a cross-origin simple $description request.', (testCase) => {
+			browserFrame.url = 'http://localhost:8080';
+			const url = 'http://other.origin.com/some/path';
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: ['Access-Control-Allow-Origin', '*'],
+							data: ''
+						}
+					});
+				}
+			});
+
+			new SyncFetch({ browserFrame, window, url, init: testCase.init }).send();
+
+			expect(requestArgs).toHaveLength(1);
+			expect(requestArgs[0]).toContain(`"method": "${testCase.method}"`);
+		});
+
+		it('Rejects a cross-origin simple GET response without Access-Control-Allow-Origin.', () => {
+			browserFrame.url = 'http://localhost:8080';
+			const url = 'http://other.origin.com/some/path';
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: [],
+							data: ''
+						}
+					});
+				}
+			});
+
+			expect(() => new SyncFetch({ browserFrame, window, url }).send()).toThrow(
+				'Cross-Origin Request Blocked'
+			);
+			expect(requestArgs).toHaveLength(1);
+		});
+
+		it('Does not cache a rejected cross-origin simple GET response.', () => {
+			browserFrame.url = 'http://localhost:8080';
+			const url = 'http://other.origin.com/some/path';
+			let allowsOrigin = false;
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: [
+								'Cache-Control',
+								'max-age=600',
+								...(allowsOrigin ? ['Access-Control-Allow-Origin', '*'] : [])
+							],
+							data: ''
+						}
+					});
+				}
+			});
+
+			expect(() => new SyncFetch({ browserFrame, window, url }).send()).toThrow(
+				'Cross-Origin Request Blocked'
+			);
+
+			allowsOrigin = true;
+			new SyncFetch({ browserFrame, window, url }).send();
+
+			expect(requestArgs).toHaveLength(2);
+		});
+
+		it('Allows a cross-origin simple GET request that redirects to a same-origin URL.', () => {
+			const originURL = 'http://localhost:8080';
+			browserFrame.url = originURL;
+			const url = 'http://other.origin.com/some/path';
+			const redirectURL = `${originURL}/redirected/path`;
+			const requestedURLs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					const isFirstRequest = requestedURLs.length === 0;
+					requestedURLs.push(isFirstRequest ? url : redirectURL);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: isFirstRequest ? 302 : 200,
+							statusMessage: 'OK',
+							rawHeaders: isFirstRequest
+								? ['Location', redirectURL, 'Access-Control-Allow-Origin', '*']
+								: [],
+							data: ''
+						}
+					});
+				}
+			});
+
+			const response = new SyncFetch({ browserFrame, window, url }).send();
+
+			expect(response.status).toBe(200);
+			expect(requestedURLs).toEqual([url, redirectURL]);
+		});
+
+		it('Rejects a cross-origin simple GET request that redirects without Access-Control-Allow-Origin.', () => {
+			browserFrame.url = 'http://localhost:8080';
+			const url = 'http://other.origin.com/some/path';
+			const redirectURL = 'http://other.origin.com/redirected/path';
+			const requestedURLs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					const isFirstRequest = requestedURLs.length === 0;
+					requestedURLs.push(isFirstRequest ? url : redirectURL);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: isFirstRequest ? 302 : 200,
+							statusMessage: 'OK',
+							rawHeaders: isFirstRequest
+								? ['Location', redirectURL, 'Access-Control-Allow-Origin', '*']
+								: [],
+							data: ''
+						}
+					});
+				}
+			});
+
+			expect(() => new SyncFetch({ browserFrame, window, url }).send()).toThrow(
+				'Cross-Origin Request Blocked'
+			);
+			expect(requestedURLs).toEqual([url, redirectURL]);
+		});
+
+		it('Uses the origin of the document and not the location of the window for cross-origin requests.', async () => {
+			const originURL = 'http://localhost:8080';
+			browserFrame.url = originURL;
+			const url = 'http://other.origin.com/some/path';
+
+			browserFrame.page.context.cookieContainer.addCookies([
+				{
+					key: 'key1',
+					originURL: new URL(url),
+					value: 'value1',
+					domain: 'other.origin.com',
+					path: '/'
+				}
+			]);
+
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							rawHeaders: [],
+							data: ''
+						}
+					});
+				}
+			});
+
+			// Scripts can access and overwrite the internal location of the window.
+			(<{ href: string }>window[PropertySymbol.location]) = { href: url };
+
+			let error: Error | null = null;
+
+			try {
+				new SyncFetch({ browserFrame, window, url }).send();
+			} catch (e) {
+				error = <Error>e;
+			}
+
+			expect(error?.message).toContain('Cross-Origin Request Blocked');
+			expect(requestArgs.length).toBe(1);
+			expect(requestArgs[0]).toContain(`"Origin": "${originURL}"`);
+			expect(requestArgs[0]).not.toContain('Cookie');
+		});
+
+		it("Doesn't send requests from a window that is not the current window of the frame.", async () => {
+			browserFrame.url = 'http://localhost:8080';
+			const otherWindow = (await browserFrame.page.context.newPage()).mainFrame.window;
+			const url = 'http://localhost:8080/some/path';
+			let requestCount = 0;
+
+			mockModule('child_process', {
+				execFileSync: () => {
+					requestCount++;
+					return '';
+				}
+			});
+
+			let error: Error | null = null;
+
+			try {
+				new SyncFetch({ browserFrame, window: otherWindow, url }).send();
+			} catch (e) {
+				error = <Error>e;
+			}
+
+			expect(error).toEqual(
+				new DOMException(
+					`Failed to perform request to "${url}": The window is no longer active.`,
+					DOMExceptionNameEnum.invalidStateError
+				)
+			);
+			expect(requestCount).toBe(0);
+		});
+
 		it('Allows cross-origin request if "Browser.settings.fetch.disableSameOriginPolicy" is set to "true".', async () => {
 			const originURL = 'http://localhost:8080';
 
@@ -1327,7 +1700,7 @@ describe('SyncFetch', () => {
 					url: url1
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1341,7 +1714,7 @@ describe('SyncFetch', () => {
 			expect(tryCount).toBe(20 + 1);
 		});
 
-		it('Should support "manual" redirect mode.', () => {
+		it('Should return an opaque-redirect response for "manual" redirect mode.', () => {
 			browserFrame.url = 'https://localhost:8080/';
 
 			const url = 'https://localhost:8080/test/';
@@ -1369,11 +1742,18 @@ describe('SyncFetch', () => {
 				}
 			}).send();
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.statusText).toBe('');
+			expect(response.ok).toBe(false);
+			expect(response.redirected).toBe(false);
+			expect(response.url).toBe(url);
+			expect(response.headers.get('location')).toBe(null);
+			expect([...response.headers]).toEqual([]);
+			expect(response.body).toBe(null);
 		});
 
-		it('Should support "manual" redirect mode with broken location header.', () => {
+		it('Should mask a broken location header in "manual" redirect mode.', () => {
 			browserFrame.url = 'https://localhost:8080/';
 
 			const url = 'https://localhost:8080/test/';
@@ -1401,11 +1781,12 @@ describe('SyncFetch', () => {
 				}
 			}).send();
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.headers.get('location')).toBe(null);
 		});
 
-		it('Should support "manual" redirect mode to other host.', () => {
+		it('Should return an opaque-redirect response for cross-host "manual" redirect mode.', () => {
 			browserFrame.url = 'https://localhost:8080/';
 
 			const url = 'https://localhost:8080/test/';
@@ -1433,11 +1814,13 @@ describe('SyncFetch', () => {
 				}
 			}).send();
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.url).toBe(url);
+			expect(response.headers.get('location')).toBe(null);
 		});
 
-		it('Should treat missing location header as a normal response (manual).', () => {
+		it('Should return an opaque-redirect response for "manual" redirect mode even without a location header.', () => {
 			browserFrame.url = 'https://localhost:8080/';
 
 			const url = 'https://localhost:8080/test/';
@@ -1464,7 +1847,52 @@ describe('SyncFetch', () => {
 				}
 			}).send();
 
-			expect(response.status).toBe(301);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+		});
+
+		it('Should not cache an opaque-redirect response even when the redirect has cache headers (manual).', () => {
+			browserFrame.url = 'https://localhost:8080/';
+
+			const url = 'https://localhost:8080/test/';
+			const redirectURL = 'https://localhost:8080/redirect/';
+			let callCount = 0;
+
+			mockModule('child_process', {
+				execFileSync: () => {
+					callCount++;
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 301,
+							statusMessage: 'Moved Permanently',
+							rawHeaders: ['Location', redirectURL, 'Cache-Control', 'max-age=60'],
+							data: ''
+						}
+					});
+				}
+			});
+
+			const first = new SyncFetch({
+				browserFrame,
+				window,
+				url,
+				init: { redirect: 'manual' }
+			}).send();
+
+			const second = new SyncFetch({
+				browserFrame,
+				window,
+				url,
+				init: { redirect: 'manual' }
+			}).send();
+
+			expect(first.type).toBe('opaqueredirect');
+			expect(second.type).toBe('opaqueredirect');
+			expect(second.status).toBe(0);
+			// Both requests must reach the network; a cached opaque-redirect would
+			// have served the second request without a second execFileSync call.
+			expect(callCount).toBe(2);
 		});
 
 		it('Should support "error" redirect.', () => {
@@ -1497,7 +1925,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1535,7 +1963,7 @@ describe('SyncFetch', () => {
 					url
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1745,7 +2173,7 @@ describe('SyncFetch', () => {
 					url
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2040,7 +2468,7 @@ describe('SyncFetch', () => {
 					url
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2328,7 +2756,7 @@ describe('SyncFetch', () => {
 					url
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2360,7 +2788,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 			expect(error).toEqual(
 				new window.DOMException('signal is aborted without reason', DOMExceptionNameEnum.abortError)
@@ -2388,7 +2816,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 			expect(error).toBe(1);
 		});
@@ -2835,7 +3263,7 @@ describe('SyncFetch', () => {
 					}
 				}).send();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2992,12 +3420,12 @@ describe('SyncFetch', () => {
 			const response2 = new SyncFetch({ browserFrame, window, url }).send();
 			const text2 = response2.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3063,7 +3491,7 @@ describe('SyncFetch', () => {
 								'content-length',
 								String(responseText.length),
 								'cache-control',
-								'max-age=0.0001',
+								'max-age=0.01',
 								'last-modified',
 								'Mon, 11 Dec 2023 01:00:00 GMT'
 							],
@@ -3085,17 +3513,18 @@ describe('SyncFetch', () => {
 			}).send();
 			const text1 = response1.body!.toString();
 
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = new SyncFetch({ browserFrame, window, url }).send();
 			const text2 = response2.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3109,7 +3538,7 @@ describe('SyncFetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT'
 			});
 
@@ -3122,8 +3551,8 @@ describe('SyncFetch', () => {
 			expect(headers2).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'Cache-Control': 'max-age=1',
-				'Last-Modified': 'Mon, 11 Dec 2023 02:00:00 GMT'
+				'cache-control': 'max-age=1',
+				'last-modified': 'Mon, 11 Dec 2023 02:00:00 GMT'
 			});
 
 			expect(requestArgs).toEqual([
@@ -3156,6 +3585,122 @@ describe('SyncFetch', () => {
 				})
 			]);
 		});
+
+		it('Keeps an already-expired "Last-Modified" response in the cache so the next request revalidates it with "If-Modified-Since" (no "ETag", no "max-age").', async () => {
+			browserFrame.url = 'https://localhost:8080/';
+
+			const url = 'https://localhost:8080/some/path';
+			const responseText = 'some text';
+			const requestArgs: string[] = [];
+
+			mockModule('child_process', {
+				execFileSync: (_command: string, args: string[]) => {
+					requestArgs.push(args[1]);
+
+					if (args[1].includes('If-Modified-Since')) {
+						return JSON.stringify({
+							error: null,
+							incomingMessage: {
+								statusCode: 304,
+								statusMessage: 'Not Modified',
+								rawHeaders: ['last-modified', 'Mon, 11 Dec 2023 02:00:00 GMT'],
+								data: ''
+							}
+						});
+					}
+					return JSON.stringify({
+						error: null,
+						incomingMessage: {
+							statusCode: 200,
+							statusMessage: 'OK',
+							// Already stale (Expires in the past) but revalidatable via Last-Modified, no ETag, no Cache-Control.
+							rawHeaders: [
+								'content-type',
+								'text/html',
+								'content-length',
+								String(responseText.length),
+								'last-modified',
+								'Mon, 11 Dec 2023 01:00:00 GMT',
+								'expires',
+								'Wed, 21 Oct 2015 07:28:00 GMT'
+							],
+							data: Buffer.from(responseText).toString('base64')
+						}
+					});
+				}
+			});
+
+			new SyncFetch({ browserFrame, window, url }).send();
+
+			const response2 = new SyncFetch({ browserFrame, window, url }).send();
+
+			expect(requestArgs.length).toBe(2);
+			expect(requestArgs[1]).toContain('If-Modified-Since');
+			expect(requestArgs[1]).toContain('Mon, 11 Dec 2023 01:00:00 GMT');
+			expect(response2.status).toBe(200);
+			expect(response2.headers.get('Last-Modified')).toBe('Mon, 11 Dec 2023 02:00:00 GMT');
+		});
+
+		for (const clock of ['advancing', 'frozen']) {
+			it(`Revalidates cache with a "If-Modified-Since" request for a GET response with "Cache-Control" set to "max-age=0" when the clock is ${clock}.`, () => {
+				browserFrame.url = 'https://localhost:8080/';
+
+				const url = 'https://localhost:8080/some/path';
+				const responseText = 'some text';
+				const requestArgs: string[] = [];
+				let now = Date.now();
+
+				// An advancing clock crosses a millisecond boundary while the response is cached, and a frozen clock makes the next request happen in the same millisecond.
+				vi.spyOn(Date, 'now').mockImplementation(() => (clock === 'advancing' ? now++ : now));
+
+				mockModule('child_process', {
+					execFileSync: (_command: string, args: string[]) => {
+						requestArgs.push(args[1]);
+
+						if (args[1].includes('If-Modified-Since')) {
+							return JSON.stringify({
+								error: null,
+								incomingMessage: {
+									statusCode: 304,
+									statusMessage: 'Not Modified',
+									rawHeaders: [],
+									data: ''
+								}
+							});
+						}
+						return JSON.stringify({
+							error: null,
+							incomingMessage: {
+								statusCode: 200,
+								statusMessage: 'OK',
+								rawHeaders: [
+									'content-type',
+									'text/html',
+									'content-length',
+									String(responseText.length),
+									'cache-control',
+									'max-age=0',
+									'last-modified',
+									'Mon, 11 Dec 2023 01:00:00 GMT'
+								],
+								data: Buffer.from(responseText).toString('base64')
+							}
+						});
+					}
+				});
+
+				const response1 = new SyncFetch({ browserFrame, window, url }).send();
+				const response2 = new SyncFetch({ browserFrame, window, url }).send();
+
+				expect(response1.body!.toString()).toBe(responseText);
+				expect(response2.status).toBe(200);
+				expect(response2.body!.toString()).toBe(responseText);
+				expect(requestArgs.map((script) => script.includes('If-Modified-Since'))).toEqual([
+					false,
+					true
+				]);
+			});
+		}
 
 		it('Updates cache after a failed revalidation with a "If-Modified-Since" request for a GET response with "Cache-Control" set to a "max-age".', async () => {
 			browserFrame.url = 'https://localhost:8080/';
@@ -3200,7 +3745,7 @@ describe('SyncFetch', () => {
 								'content-length',
 								String(responseText1.length),
 								'cache-control',
-								'max-age=0.0001',
+								'max-age=0.01',
 								'last-modified',
 								'Mon, 11 Dec 2023 01:00:00 GMT'
 							],
@@ -3222,7 +3767,8 @@ describe('SyncFetch', () => {
 			}).send();
 			const text1 = response1.body!.toString();
 
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = new SyncFetch({ browserFrame, window, url }).send();
 			const text2 = response2.body!.toString();
@@ -3230,17 +3776,17 @@ describe('SyncFetch', () => {
 			const response3 = new SyncFetch({ browserFrame, window, url }).send();
 			const text3 = response3.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
 
-			const headers3 = {};
+			const headers3: { [k: string]: string } = {};
 			for (const [key, value] of response3.headers) {
 				headers3[key] = value;
 			}
@@ -3254,7 +3800,7 @@ describe('SyncFetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText1.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT'
 			});
 
@@ -3345,7 +3891,7 @@ describe('SyncFetch', () => {
 								'content-length',
 								String(responseText.length),
 								'cache-control',
-								'max-age=0.0001',
+								'max-age=0.01',
 								'last-modified',
 								'Mon, 11 Dec 2023 01:00:00 GMT',
 								'etag',
@@ -3370,7 +3916,8 @@ describe('SyncFetch', () => {
 			}).send();
 			const text1 = response1.body!.toString();
 
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = new SyncFetch({
 				browserFrame,
@@ -3382,12 +3929,12 @@ describe('SyncFetch', () => {
 			}).send();
 			const text2 = response2.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3401,7 +3948,7 @@ describe('SyncFetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT',
 				etag: etag1
 			});
@@ -3415,9 +3962,9 @@ describe('SyncFetch', () => {
 			expect(headers2).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
-				'Last-Modified': 'Mon, 11 Dec 2023 02:00:00 GMT',
-				ETag: etag2
+				'cache-control': `max-age=0.01`,
+				'last-modified': 'Mon, 11 Dec 2023 02:00:00 GMT',
+				etag: etag2
 			});
 
 			expect(requestArgs).toEqual([
@@ -3498,7 +4045,7 @@ describe('SyncFetch', () => {
 								'content-length',
 								String(responseText1.length),
 								'cache-control',
-								'max-age=0.0001',
+								'max-age=0.01',
 								'last-modified',
 								'Mon, 11 Dec 2023 01:00:00 GMT',
 								'etag',
@@ -3522,17 +4069,18 @@ describe('SyncFetch', () => {
 			}).send();
 			const text1 = response1.body!.toString();
 
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = new SyncFetch({ browserFrame, window, url }).send();
 			const text2 = response2.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3546,7 +4094,7 @@ describe('SyncFetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText1.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT',
 				etag: etag1
 			});
@@ -3701,22 +4249,22 @@ describe('SyncFetch', () => {
 			}).send();
 			const cachedText2 = cachedResponse2.body!.toString();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
 
-			const cachedHeaders1 = {};
+			const cachedHeaders1: { [k: string]: string } = {};
 			for (const [key, value] of cachedResponse1.headers) {
 				cachedHeaders1[key] = value;
 			}
 
-			const cachedHeaders2 = {};
+			const cachedHeaders2: { [k: string]: string } = {};
 			for (const [key, value] of cachedResponse2.headers) {
 				cachedHeaders2[key] = value;
 			}

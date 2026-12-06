@@ -3,6 +3,7 @@ import type Document from '../../../src/nodes/document/Document.js';
 import type HTMLInputElement from '../../../src/nodes/html-input-element/HTMLInputElement.js';
 import DOMException from '../../../src/exception/DOMException.js';
 import File from '../../../src/file/File.js';
+import FileList from '../../../src/nodes/html-input-element/FileList.js';
 import Event from '../../../src/event/Event.js';
 import HTMLInputElementSelectionModeEnum from '../../../src/nodes/html-input-element/HTMLInputElementSelectionModeEnum.js';
 import HTMLInputElementSelectionDirectionEnum from '../../../src/nodes/html-input-element/HTMLInputElementSelectionDirectionEnum.js';
@@ -14,6 +15,7 @@ import { beforeEach, describe, it, expect } from 'vitest';
 import PointerEvent from '../../../src/event/events/PointerEvent.js';
 import MouseEvent from '../../../src/event/events/MouseEvent.js';
 import type HTMLElement from '../../../src/nodes/html-element/HTMLElement.js';
+import type HTMLTemplateElement from '../../../src/nodes/html-template-element/HTMLTemplateElement.js';
 
 describe('HTMLInputElement', () => {
 	let window: Window;
@@ -93,6 +95,31 @@ describe('HTMLInputElement', () => {
 			element.type = 'file';
 			element.files.push(file);
 			expect(element.value).toBe('/fake/path/filename.jpg');
+		});
+	});
+
+	describe('set files()', () => {
+		it('Ignores null.', () => {
+			element.type = 'file';
+			element.files = <FileList>(<unknown>null);
+			expect(element.files.length).toBe(0);
+			expect(element.value).toBe('');
+		});
+
+		it('Ignores undefined.', () => {
+			element.type = 'file';
+			element.files = <FileList>(<unknown>undefined);
+			expect(element.files.length).toBe(0);
+			expect(element.value).toBe('');
+		});
+
+		it('Ignores setting files when type is not "file".', () => {
+			const file = new File(['TEST'], 'filename.jpg');
+			element.type = 'file';
+			element.files.push(file);
+			element.type = 'text';
+			element.files = <FileList>(<unknown>new FileList());
+			expect(element.files.length).toBe(1);
 		});
 	});
 
@@ -689,6 +716,85 @@ describe('HTMLInputElement', () => {
 			expect(element.form).toBe(form);
 			expect(Array.from(form.elements).includes(element)).toBe(true);
 		});
+
+		it('Lets the "form" attribute win over an ancestor form.', () => {
+			const ancestor = <HTMLFormElement>document.createElement('form');
+			ancestor.id = 'ancestor';
+			const owner = <HTMLFormElement>document.createElement('form');
+			owner.id = 'owner';
+			ancestor.appendChild(element);
+			element.setAttribute('form', 'owner');
+			document.body.appendChild(ancestor);
+			document.body.appendChild(owner);
+			expect(element.form).toBe(owner);
+			expect(Array.from(ancestor.elements).includes(element)).toBe(false);
+			expect(Array.from(owner.elements).filter((item) => item === element).length).toBe(1);
+		});
+
+		it('Returns null when the "form" attribute points at a missing id or a non-form element.', () => {
+			const ancestor = <HTMLFormElement>document.createElement('form');
+			const notAForm = document.createElement('div');
+			notAForm.id = 'not-a-form';
+			ancestor.appendChild(element);
+			document.body.appendChild(ancestor);
+			document.body.appendChild(notAForm);
+
+			element.setAttribute('form', 'missing');
+			expect(element.form).toBe(null);
+
+			element.setAttribute('form', 'not-a-form');
+			expect(element.form).toBe(null);
+		});
+
+		it('Returns the ancestor form when the "form" attribute points at that same ancestor.', () => {
+			const ancestor = <HTMLFormElement>document.createElement('form');
+			ancestor.id = 'ancestor';
+			ancestor.appendChild(element);
+			element.setAttribute('form', 'ancestor');
+			document.body.appendChild(ancestor);
+			expect(element.form).toBe(ancestor);
+			expect(Array.from(ancestor.elements).filter((item) => item === element).length).toBe(1);
+		});
+
+		it('Resolves the "form" attribute within a disconnected tree, like a browser.', () => {
+			const root = document.createElement('div');
+			const ancestor = <HTMLFormElement>document.createElement('form');
+			const owner = <HTMLFormElement>document.createElement('form');
+			owner.id = 'owner';
+			ancestor.appendChild(element);
+			element.setAttribute('form', 'owner');
+			root.appendChild(ancestor);
+			root.appendChild(owner);
+
+			expect(element.form).toBe(owner);
+			expect(Array.from(ancestor.elements).includes(element)).toBe(false);
+			expect(Array.from(owner.elements).filter((item) => item === element).length).toBe(1);
+		});
+
+		it('Returns null when the "form" target is in a different tree than the element.', () => {
+			const owner = <HTMLFormElement>document.createElement('form');
+			owner.id = 'owner';
+			document.body.appendChild(owner);
+			element.setAttribute('form', 'owner');
+			expect(element.form).toBe(null);
+		});
+
+		it('Re-resolves the owner when the "form" attribute is added, changed and removed.', () => {
+			const ancestor = <HTMLFormElement>document.createElement('form');
+			const other = <HTMLFormElement>document.createElement('form');
+			other.id = 'other';
+			ancestor.appendChild(element);
+			document.body.appendChild(ancestor);
+			document.body.appendChild(other);
+
+			expect(element.form).toBe(ancestor);
+			element.setAttribute('form', 'other');
+			expect(element.form).toBe(other);
+			element.setAttribute('form', 'missing');
+			expect(element.form).toBe(null);
+			element.removeAttribute('form');
+			expect(element.form).toBe(ancestor);
+		});
 	});
 
 	describe('get list()', () => {
@@ -733,6 +839,39 @@ describe('HTMLInputElement', () => {
 			const input = component.shadowRoot?.querySelector('input');
 			const list = component.shadowRoot?.querySelector('datalist');
 			expect(input?.list === list).toBe(true);
+		});
+
+		it('Returns the associated datalist element when the ID contains characters that have a special meaning in CSS selectors.', () => {
+			document.body.appendChild(element);
+
+			for (const id of [':r1:', 'test:rg:', 'list.id', 'list#id', 'list[id]', 'list"id', '1list']) {
+				const datalist = document.createElement('datalist');
+				datalist.id = id;
+				document.body.appendChild(datalist);
+				element.setAttribute('list', id);
+				expect(element.list).toBe(datalist);
+			}
+		});
+
+		it('Finds datalist inside a shadowroot when the ID contains characters that have a special meaning in CSS selectors.', () => {
+			const host = document.createElement('div');
+			const shadowRoot = host.attachShadow({ mode: 'open' });
+			document.body.appendChild(host);
+			shadowRoot.innerHTML = '<datalist id=":r1:"></datalist><input list=":r1:">';
+			const input = <HTMLInputElement>shadowRoot.querySelector('input');
+			expect(input.list).toBe(shadowRoot.querySelector('datalist'));
+		});
+
+		it('Returns null if the first element with the ID in the attribute "list" is not a datalist element.', () => {
+			const div = document.createElement('div');
+			div.id = 'list_id';
+			const datalist = document.createElement('datalist');
+			datalist.id = 'list_id';
+			document.body.appendChild(div);
+			document.body.appendChild(datalist);
+			document.body.appendChild(element);
+			element.setAttribute('list', 'list_id');
+			expect(element.list).toBe(null);
 		});
 	});
 
@@ -916,6 +1055,142 @@ describe('HTMLInputElement', () => {
 			expect(radio1.checked).toBe(false);
 			expect(radio2.checked).toBe(true);
 			expect(radio3.checked).toBe(false);
+		});
+
+		it('Unchecks other radio buttons with the same name when the "checked" content attribute is set directly.', () => {
+			const form = document.createElement('form');
+			const radio1 = <HTMLInputElement>document.createElement('input');
+			const radio2 = <HTMLInputElement>document.createElement('input');
+
+			radio1.type = 'radio';
+			radio2.type = 'radio';
+			radio1.name = 'radio';
+			radio2.name = 'radio';
+
+			form.appendChild(radio1);
+			form.appendChild(radio2);
+
+			radio1.checked = true;
+
+			expect(radio1.checked).toBe(true);
+			expect(radio2.checked).toBe(false);
+
+			radio2.setAttribute('checked', '');
+
+			expect(radio1.checked).toBe(false);
+			expect(radio2.checked).toBe(true);
+		});
+
+		it('Keeps a cached ":checked" query fresh when a radio button unchecks its siblings.', () => {
+			const form = document.createElement('form');
+			const radio1 = <HTMLInputElement>document.createElement('input');
+			const radio2 = <HTMLInputElement>document.createElement('input');
+
+			radio1.type = 'radio';
+			radio2.type = 'radio';
+			radio1.name = 'radio';
+			radio2.name = 'radio';
+
+			form.appendChild(radio1);
+			form.appendChild(radio2);
+			document.body.appendChild(form);
+
+			radio1.checked = true;
+
+			expect(document.querySelectorAll('input[name="radio"]:checked').length).toBe(1);
+
+			radio2.checked = true;
+
+			expect(document.querySelectorAll('input[name="radio"]:checked').length).toBe(1);
+			expect(document.querySelectorAll('input[name="radio"]:checked')[0]).toBe(radio2);
+		});
+
+		it('Does not re-check a radio unchecked by mutual exclusion when its "checked" attribute is re-set.', () => {
+			document.body.innerHTML =
+				'<input type="radio" name="x" checked id="a"><input type="radio" name="x" id="b">';
+			const a = <HTMLInputElement>document.getElementById('a');
+			const b = <HTMLInputElement>document.getElementById('b');
+
+			expect(a.checked).toBe(true);
+
+			b.checked = true;
+
+			expect(a.checked).toBe(false);
+			expect(b.checked).toBe(true);
+
+			// Attribute already present → no-op.
+			a.setAttribute('checked', '');
+
+			expect(a.checked).toBe(false);
+			expect(b.checked).toBe(true);
+
+			// Even re-adding it: "a" is now overridden, so the attribute no longer drives it.
+			a.removeAttribute('checked');
+			a.setAttribute('checked', '');
+
+			expect(a.checked).toBe(false);
+			expect(b.checked).toBe(true);
+		});
+
+		it('Keeps the last checked radio button when a subtree with several checked members of a group is connected.', () => {
+			const template = <HTMLTemplateElement>document.createElement('template');
+
+			template.innerHTML =
+				'<div><input type="radio" name="g" checked><input type="radio" name="g" checked><input type="radio" name="g" checked></div>';
+
+			const fragment = document.importNode(template.content, true);
+
+			document.body.appendChild(fragment);
+
+			const radios = <HTMLInputElement[]>Array.from(document.body.querySelectorAll('input'));
+
+			expect(radios.map((radio) => radio.checked)).toEqual([false, false, true]);
+		});
+
+		it('Lets a checked radio button inserted before an already checked one in a connected group win.', () => {
+			const form = document.createElement('form');
+			const existing = <HTMLInputElement>document.createElement('input');
+
+			existing.type = 'radio';
+			existing.name = 'g';
+			existing.checked = true;
+			form.appendChild(existing);
+			document.body.appendChild(form);
+
+			const template = <HTMLTemplateElement>document.createElement('template');
+
+			template.innerHTML = '<input type="radio" name="g" checked>';
+			const inserted = <HTMLInputElement>template.content.firstElementChild;
+
+			form.insertBefore(inserted, existing);
+
+			expect(inserted.checked).toBe(true);
+			expect(existing.checked).toBe(false);
+		});
+
+		it('Scopes a radio button group to its shadow root, independent of same-name radio buttons in the light DOM.', () => {
+			const host = document.createElement('div');
+
+			document.body.appendChild(host);
+
+			const shadowRoot = host.attachShadow({ mode: 'open' });
+
+			shadowRoot.innerHTML =
+				'<input type="radio" name="g" checked><input type="radio" name="g" checked>';
+
+			const shadowRadios = <HTMLInputElement[]>Array.from(shadowRoot.querySelectorAll('input'));
+
+			expect(shadowRadios.map((radio) => radio.checked)).toEqual([false, true]);
+
+			const lightRadio = <HTMLInputElement>document.createElement('input');
+
+			lightRadio.type = 'radio';
+			lightRadio.name = 'g';
+			lightRadio.checked = true;
+			document.body.appendChild(lightRadio);
+
+			expect(lightRadio.checked).toBe(true);
+			expect(shadowRadios.map((radio) => radio.checked)).toEqual([false, true]);
 		});
 	});
 
@@ -1101,6 +1376,16 @@ describe('HTMLInputElement', () => {
 		it('Returns the defined element if it exists', () => {
 			const target = document.createElement('div');
 			element.popoverTargetElement = target;
+			expect(element.popoverTargetElement).toBe(target);
+		});
+
+		it('Returns the element targeted by the popovertarget attribute', () => {
+			const target = document.createElement('div');
+			target.id = 'my-popover';
+			document.body.appendChild(target);
+			document.body.appendChild(element);
+
+			element.setAttribute('popovertarget', 'my-popover');
 			expect(element.popoverTargetElement).toBe(target);
 		});
 	});
@@ -1360,8 +1645,44 @@ describe('HTMLInputElement', () => {
 	}
 
 	describe('stepUp()', () => {
-		it('Steps up with default value.', () => {
+		it('Steps up to 1 when there is no value.', () => {
 			element.type = 'number';
+			element.stepUp();
+			expect(element.value).toBe('1');
+		});
+
+		it('Steps up to min when the value is below min', () => {
+			element.type = 'number';
+			element.value = '0';
+			element.min = '5';
+			element.stepUp();
+			expect(element.value).toBe('5');
+		});
+
+		it('Steps up to min when there is no value.', () => {
+			element.type = 'number';
+			element.min = '5';
+			element.stepUp();
+			expect(element.value).toBe('5');
+		});
+
+		it('Steps up to max when there is no value and max is below zero', () => {
+			element.type = 'number';
+			element.max = '-3';
+			element.stepUp();
+			expect(element.value).toBe('-3');
+		});
+
+		it('Steps up to 1 when there is no value and max is above zero', () => {
+			element.type = 'number';
+			element.max = '5';
+			element.stepUp();
+			expect(element.value).toBe('1');
+		});
+
+		it('Steps up to 1 when there is no value and min is below zero.', () => {
+			element.type = 'number';
+			element.min = '-5';
 			element.stepUp();
 			expect(element.value).toBe('1');
 		});
@@ -1380,7 +1701,39 @@ describe('HTMLInputElement', () => {
 			expect(element.value).toBe('4');
 		});
 
+		it('Steps up with step value and defined increment value.', () => {
+			element.type = 'number';
+			element.value = '2';
+			element.step = '2';
+			element.stepUp(3);
+			expect(element.value).toBe('8');
+		});
+
+		it('Steps up with step value and defined increment value, respecting step intervals.', () => {
+			element.type = 'number';
+			element.value = '1';
+			element.step = '2';
+			element.stepUp(3);
+			expect(element.value).toBe('6');
+		});
+
 		it('Does not step up past max', () => {
+			element.type = 'number';
+			element.value = '3';
+			element.max = '3';
+			element.stepUp();
+			expect(element.value).toBe('3');
+		});
+
+		it('Does not step up when already past max', () => {
+			element.type = 'number';
+			element.value = '3';
+			element.max = '1';
+			element.stepUp();
+			expect(element.value).toBe('3');
+		});
+
+		it('Does not step up past max with defined increment value', () => {
 			element.type = 'number';
 			element.value = '1';
 			element.max = '3';
@@ -1397,7 +1750,7 @@ describe('HTMLInputElement', () => {
 			expect(element.value).toBe('8');
 		});
 
-		it('Does not step up past max, respecting step attribute', () => {
+		it('Does not step up past max, respecting step intervals', () => {
 			element.type = 'number';
 			element.value = '0';
 			element.max = '7';
@@ -1406,13 +1759,40 @@ describe('HTMLInputElement', () => {
 			expect(element.value).toBe('6');
 		});
 
-		it('Steps to the closest valid step', () => {
+		it('Does not step up when min is greater than max', () => {
+			element.type = 'number';
+			element.value = '4';
+			element.min = '5';
+			element.max = '3';
+			element.stepUp();
+			expect(element.value).toBe('4');
+		});
+
+		it('Steps to the closest step interval', () => {
 			element.type = 'number';
 			element.value = '10';
 			element.min = '1';
 			element.step = '2';
 			element.stepUp();
 			expect(element.value).toBe('11');
+		});
+
+		it('Steps decimals when step is 0.01', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.min = '1';
+			element.step = '0.01';
+			element.stepUp();
+			expect(element.value).toBe('10.01');
+		});
+
+		it('Steps decimals when step is 0.1', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.min = '1';
+			element.step = '0.1';
+			element.stepUp();
+			expect(element.value).toBe('10.1');
 		});
 
 		it('Steps decimals when step is 0.5', () => {
@@ -1431,6 +1811,15 @@ describe('HTMLInputElement', () => {
 			element.step = '1.2';
 			element.stepUp();
 			expect(element.value).toBe('10.6');
+		});
+
+		it('Steps up to the closest valid step below a decimal max', () => {
+			element.type = 'number';
+			element.value = '0.3';
+			element.max = '0.3';
+			element.step = '0.1';
+			element.stepUp();
+			expect(element.value).toBe('0.3');
 		});
 
 		it('Handles increment set to 0', () => {
@@ -1456,11 +1845,20 @@ describe('HTMLInputElement', () => {
 			element.value = '-4';
 			element.min = '-12';
 			element.step = '2';
-			element.stepUp(2);
+			element.stepUp();
 			expect(element.value).toBe('-2');
 		});
 
-		it('Steps to the closest valid step with negative values', () => {
+		it('Handles negative values with defined increment value', () => {
+			element.type = 'number';
+			element.value = '-4';
+			element.min = '-12';
+			element.step = '2';
+			element.stepUp(2);
+			expect(element.value).toBe('0');
+		});
+
+		it('Steps to the closest step interval with negative values', () => {
 			element.type = 'number';
 			element.value = '-10';
 			element.min = '-11';
@@ -1477,8 +1875,52 @@ describe('HTMLInputElement', () => {
 	});
 
 	describe('stepDown()', () => {
-		it('Steps down with default value.', () => {
+		it('Steps down to -1 when there is no value.', () => {
 			element.type = 'number';
+			element.stepDown();
+			expect(element.value).toBe('-1');
+		});
+
+		it('Steps down to max when the value is above max', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.max = '5';
+			element.stepDown();
+			expect(element.value).toBe('5');
+		});
+
+		it('Steps down to min when there is no value', () => {
+			element.type = 'number';
+			element.min = '3';
+			element.stepDown(3);
+			expect(element.value).toBe('3');
+		});
+
+		it('Steps down to max when there is no value and max is below zero', () => {
+			element.type = 'number';
+			element.max = '-5';
+			element.stepDown();
+			expect(element.value).toBe('-5');
+		});
+
+		it('Steps down to max when the value is above max', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.max = '3';
+			element.stepDown();
+			expect(element.value).toBe('3');
+		});
+
+		it('Steps down to -1 when there is no value and max is above zero', () => {
+			element.type = 'number';
+			element.max = '5';
+			element.stepDown();
+			expect(element.value).toBe('-1');
+		});
+
+		it('Steps down to -1 when there is no value and min is below zero.', () => {
+			element.type = 'number';
+			element.min = '-5';
 			element.stepDown();
 			expect(element.value).toBe('-1');
 		});
@@ -1497,12 +1939,53 @@ describe('HTMLInputElement', () => {
 			expect(element.value).toBe('-2');
 		});
 
-		it('Does not step down past min', () => {
+		it('Steps down with step value and defined increment value.', () => {
+			element.type = 'number';
+			element.value = '2';
+			element.step = '2';
+			element.stepDown(3);
+			expect(element.value).toBe('-4');
+		});
+
+		it('Steps down with step value and defined increment value, respecting step intervals.', () => {
 			element.type = 'number';
 			element.value = '1';
-			element.min = '0';
+			element.step = '2';
 			element.stepDown(3);
-			expect(element.value).toBe('0');
+			expect(element.value).toBe('-4');
+		});
+
+		it('Does not step down past min', () => {
+			element.type = 'number';
+			element.value = '3';
+			element.min = '3';
+			element.stepDown();
+			expect(element.value).toBe('3');
+		});
+
+		it('Does not step down when already past min', () => {
+			element.type = 'number';
+			element.value = '1';
+			element.min = '3';
+			element.stepDown();
+			expect(element.value).toBe('1');
+		});
+
+		it('Does not step down past min with defined increment value', () => {
+			element.type = 'number';
+			element.value = '3';
+			element.min = '1';
+			element.stepDown(3);
+			expect(element.value).toBe('1');
+		});
+
+		it('Does not step down when min is greater than max', () => {
+			element.type = 'number';
+			element.value = '4';
+			element.min = '5';
+			element.max = '3';
+			element.stepDown();
+			expect(element.value).toBe('4');
 		});
 
 		it('Steps down to exactly min when min is divisible by step', () => {
@@ -1514,22 +1997,40 @@ describe('HTMLInputElement', () => {
 			expect(element.value).toBe('2');
 		});
 
-		it('Does not step down past min, respecting step attribute', () => {
+		it('Does not step down past min, respecting step intervals', () => {
 			element.type = 'number';
 			element.value = '10';
-			element.min = '1';
+			element.min = '3';
 			element.step = '2';
-			element.stepDown(9);
-			expect(element.value).toBe('1');
+			element.stepDown(10);
+			expect(element.value).toBe('3');
 		});
 
-		it('Steps to the closest valid step', () => {
+		it('Steps to the closest step interval', () => {
 			element.type = 'number';
 			element.value = '10';
 			element.min = '1';
 			element.step = '2';
 			element.stepDown();
 			expect(element.value).toBe('9');
+		});
+
+		it('Steps decimals when step is 0.01', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.min = '1';
+			element.step = '0.01';
+			element.stepDown();
+			expect(element.value).toBe('9.99');
+		});
+
+		it('Steps decimals when step is 0.1', () => {
+			element.type = 'number';
+			element.value = '10';
+			element.min = '1';
+			element.step = '0.1';
+			element.stepDown();
+			expect(element.value).toBe('9.9');
 		});
 
 		it('Steps decimals when step is 0.5', () => {
@@ -1548,6 +2049,15 @@ describe('HTMLInputElement', () => {
 			element.step = '1.2';
 			element.stepDown();
 			expect(element.value).toBe('9.4');
+		});
+
+		it('Steps down to the closest valid step above a decimal min', () => {
+			element.type = 'number';
+			element.value = '-0.3';
+			element.min = '-0.3';
+			element.step = '0.1';
+			element.stepDown();
+			expect(element.value).toBe('-0.3');
 		});
 
 		it('Handles increment set to 0', () => {
@@ -1573,11 +2083,20 @@ describe('HTMLInputElement', () => {
 			element.value = '-4';
 			element.min = '-12';
 			element.step = '2';
-			element.stepDown(2);
+			element.stepDown();
 			expect(element.value).toBe('-6');
 		});
 
-		it('Steps to the closest valid step with negative values', () => {
+		it('Handles negative values with defined increment value', () => {
+			element.type = 'number';
+			element.value = '-4';
+			element.min = '-12';
+			element.step = '2';
+			element.stepDown(2);
+			expect(element.value).toBe('-8');
+		});
+
+		it('Steps to the closest step interval with negative values', () => {
 			element.type = 'number';
 			element.value = '-10';
 			element.min = '-11';
@@ -1660,6 +2179,107 @@ describe('HTMLInputElement', () => {
 	});
 
 	describe('dispatchEvent()', () => {
+		it('Dispatches a "click" event to its listeners and runs the activation behavior even if the input is disabled.', () => {
+			const input = <HTMLInputElement>document.createElement('input');
+
+			let clickCount = 0;
+			let inputCount = 0;
+			let changeCount = 0;
+
+			input.type = 'checkbox';
+			input.disabled = true;
+
+			input.addEventListener('click', () => clickCount++);
+			input.addEventListener('input', () => inputCount++);
+			input.addEventListener('change', () => changeCount++);
+
+			document.body.appendChild(input);
+
+			const returnValue = input.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true })
+			);
+
+			expect(clickCount).toBe(1);
+			expect(inputCount).toBe(1);
+			expect(changeCount).toBe(1);
+			expect(returnValue).toBe(true);
+			expect(input.checked).toBe(true);
+		});
+
+		it('Restores "checked" if preventDefault() is called in a "click" listener of a disabled input.', () => {
+			const input = <HTMLInputElement>document.createElement('input');
+
+			input.type = 'checkbox';
+			input.disabled = true;
+
+			input.addEventListener('click', (event) => event.preventDefault());
+
+			document.body.appendChild(input);
+
+			const returnValue = input.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true })
+			);
+
+			expect(returnValue).toBe(false);
+			expect(input.checked).toBe(false);
+		});
+
+		it('Sets "checked" to "true" if type is "radio" and the input is disabled.', () => {
+			const input = <HTMLInputElement>document.createElement('input');
+
+			input.type = 'radio';
+			input.disabled = true;
+
+			document.body.appendChild(input);
+
+			input.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(input.checked).toBe(true);
+		});
+
+		it('Doesn\'t submit form if type is "submit" and the input is disabled.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			const input = <HTMLInputElement>document.createElement('input');
+
+			let submitTriggeredCount = 0;
+			let clickCount = 0;
+
+			input.type = 'submit';
+			input.disabled = true;
+			input.addEventListener('click', () => clickCount++);
+
+			form.appendChild(input);
+
+			document.body.appendChild(form);
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			input.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(clickCount).toBe(1);
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Doesn\'t reset form if type is "reset" and the input is disabled.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			const input = <HTMLInputElement>document.createElement('input');
+
+			let resetTriggeredCount = 0;
+
+			input.type = 'reset';
+			input.disabled = true;
+
+			form.appendChild(input);
+
+			document.body.appendChild(form);
+
+			form.addEventListener('reset', () => resetTriggeredCount++);
+
+			input.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(resetTriggeredCount).toBe(0);
+		});
+
 		it('Sets "checked" to "true" if type is "checkbox" and is a "click" event.', () => {
 			let isInputTriggered = false;
 			let isChangeTriggered = false;
@@ -1936,6 +2556,127 @@ describe('HTMLInputElement', () => {
 			button.click();
 
 			expect(resetTriggeredCount).toBe(1);
+		});
+
+		it('Opens popover if popovertargetaction is show', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'show');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			// Clicking the button again should do nothing and not throw an error.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+		});
+
+		it('Hides popover if popovertargetaction is hide.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			popover.showPopover();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'hide');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			// Clicking the button again should do nothing and not throw an error.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Toggles popover if popovertargetaction is toggle.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'toggle');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Default action is toggle.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			// popovertargetaction attribute is not set.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Does not toggle popover if type is not "button".', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			element.type = 'text';
+			element.setAttribute('popovertarget', 'popover');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Passes input as source to beforetoggle event.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			let sourceReceived: EventTarget | null = null;
+			popover.addEventListener('beforetoggle', (event) => {
+				sourceReceived = (<ToggleEvent>event).source;
+			});
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			element.click();
+			expect(sourceReceived).toBe(element);
+		});
+	});
+
+	describe('click()', () => {
+		it('Doesn\'t dispatch a "click" event or run the activation behavior if the input is disabled.', () => {
+			const input = <HTMLInputElement>document.createElement('input');
+
+			let clickCount = 0;
+
+			input.type = 'checkbox';
+			input.disabled = true;
+			input.addEventListener('click', () => clickCount++);
+
+			document.body.appendChild(input);
+
+			input.click();
+
+			expect(clickCount).toBe(0);
+			expect(input.checked).toBe(false);
 		});
 	});
 });

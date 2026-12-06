@@ -154,6 +154,23 @@ describe('Node', () => {
 		it('Returns emptry string.', () => {
 			expect(NodeFactory.createNode(document, Node).nodeName).toBe('');
 		});
+
+		it('Returns the correct name when the Node.prototype getter is invoked on a subclass instance.', () => {
+			const nodeNameGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName')!.get!;
+
+			expect(nodeNameGetter.call(document.createElement('p'))).toBe('P');
+			expect(nodeNameGetter.call(document.createTextNode('text'))).toBe('#text');
+			expect(nodeNameGetter.call(document.createComment('comment'))).toBe('#comment');
+			expect(nodeNameGetter.call(document)).toBe('#document');
+			expect(nodeNameGetter.call(document.createDocumentFragment())).toBe('#document-fragment');
+			expect(nodeNameGetter.call(document.implementation.createDocumentType('html', '', ''))).toBe(
+				'html'
+			);
+			expect(nodeNameGetter.call(document.createAttribute('id'))).toBe('id');
+			expect(nodeNameGetter.call(document.createProcessingInstruction('target', 'data'))).toBe(
+				'target'
+			);
+		});
 	});
 
 	describe('get previousSibling()', () => {
@@ -460,6 +477,38 @@ describe('Node', () => {
 
 			expect(form.contains(sibling)).toBe(false);
 		});
+
+		it('Returns "true" for a descendant when a proxied <form> subtree is assembled detached and then attached to the document (issue #2170).', () => {
+			const form = document.createElement('form');
+			const div = document.createElement('div');
+			const input = document.createElement('input');
+
+			// Assemble the subtree while detached, then attach it (React render order).
+			div.appendChild(input);
+			form.appendChild(div);
+			document.body.appendChild(form);
+
+			expect(form.contains(input)).toBe(true);
+			expect(form.contains(div)).toBe(true);
+			// A non-descendant sibling must still report false (no false positive).
+			const sibling = document.createElement('input');
+			document.body.appendChild(sibling);
+			expect(form.contains(sibling)).toBe(false);
+		});
+
+		it('Returns "true" for a descendant when a proxied <select> subtree is assembled detached and then attached to the document (issue #2170).', () => {
+			const select = document.createElement('select');
+			const optgroup = document.createElement('optgroup');
+			const option = document.createElement('option');
+
+			option.setAttribute('value', '1');
+			optgroup.appendChild(option);
+			select.appendChild(optgroup);
+			document.body.appendChild(select);
+
+			expect(select.contains(option)).toBe(true);
+			expect(select.contains(optgroup)).toBe(true);
+		});
 	});
 
 	describe('getRootNode()', () => {
@@ -624,6 +673,29 @@ describe('Node', () => {
 			expect(child.isConnected).toBe(true);
 		});
 
+		it('Throws a HierarchyRequestError when appending an ancestor.', () => {
+			let error: unknown;
+			try {
+				document.body.appendChild(document.documentElement);
+			} catch (e) {
+				error = e;
+			}
+			expect(error).toBeInstanceOf(window.DOMException);
+			expect((<DOMException>error).name).toBe(DOMExceptionNameEnum.hierarchyRequestError);
+		});
+
+		it('Throws a HierarchyRequestError when appending a node to itself.', () => {
+			const parent = document.createElement('div');
+			let error: unknown;
+			try {
+				parent.appendChild(parent);
+			} catch (e) {
+				error = e;
+			}
+			expect(error).toBeInstanceOf(window.DOMException);
+			expect((<DOMException>error).name).toBe(DOMExceptionNameEnum.hierarchyRequestError);
+		});
+
 		// See: https://developer.mozilla.org/en-US/docs/Web/API/DocumentFragment
 		it('Append the child nodes instead of the actual node if the type is DocumentFragment.', () => {
 			const template = <HTMLTemplateElement>document.createElement('template');
@@ -651,7 +723,7 @@ describe('Node', () => {
 				expect(error).toEqual(
 					new window.DOMException(
 						"Failed to execute 'appendChild' on 'Node': The new node is a parent of the node to insert to.",
-						DOMExceptionNameEnum.domException
+						DOMExceptionNameEnum.hierarchyRequestError
 					)
 				);
 			}
@@ -747,6 +819,19 @@ describe('Node', () => {
 			Node.prototype.removeChild.call(parent, child);
 
 			expect(parent.childNodes.length).toBe(0);
+		});
+
+		it('Throws a NotFoundError when the node is not a child.', () => {
+			const parent = document.createElement('div');
+			const child = document.createElement('span');
+			let error: unknown;
+			try {
+				parent.removeChild(child);
+			} catch (e) {
+				error = e;
+			}
+			expect(error).toBeInstanceOf(window.DOMException);
+			expect((<DOMException>error).name).toBe(DOMExceptionNameEnum.notFoundError);
 		});
 	});
 
@@ -908,7 +993,7 @@ describe('Node', () => {
 				expect(error).toEqual(
 					new window.DOMException(
 						"Failed to execute 'insertBefore' on 'Node': The new node is a parent of the node to insert to.",
-						DOMExceptionNameEnum.domException
+						DOMExceptionNameEnum.hierarchyRequestError
 					)
 				);
 			}
@@ -943,9 +1028,90 @@ describe('Node', () => {
 
 			expect(span.ownerDocument === document).toBe(true);
 		});
+
+		it('Throws a NotFoundError when the reference node is not a child.', () => {
+			const parent = document.createElement('div');
+			const child = document.createElement('span');
+			const reference = document.createElement('span');
+			let error: unknown;
+			try {
+				parent.insertBefore(child, reference);
+			} catch (e) {
+				error = e;
+			}
+			expect(error).toBeInstanceOf(window.DOMException);
+			expect((<DOMException>error).name).toBe(DOMExceptionNameEnum.notFoundError);
+		});
 	});
 
 	describe('replaceChild()', () => {
+		it('Replaces the document element.', () => {
+			const parsed = new window.DOMParser().parseFromString(
+				'<html><body>replaced</body></html>',
+				'text/html'
+			);
+
+			document.replaceChild(
+				document.importNode(parsed.documentElement, true),
+				document.documentElement
+			);
+
+			expect(document.body.textContent).toBe('replaced');
+			expect(document.documentElement.parentNode).toBe(document);
+		});
+
+		it('Replaces the document element with the children of a document fragment.', () => {
+			const fragment = document.createDocumentFragment();
+			const comment = document.createComment('comment');
+			const html = document.createElement('html');
+
+			fragment.appendChild(comment);
+			fragment.appendChild(html);
+
+			document.replaceChild(fragment, document.documentElement);
+
+			expect(Array.from(document.childNodes).slice(-2)).toEqual([comment, html]);
+			expect(document.documentElement).toBe(html);
+			expect(fragment.childNodes.length).toBe(0);
+		});
+
+		it('Leaves the document element in place when the new child is a text node.', () => {
+			const documentElement = document.documentElement;
+
+			expect(() => document.replaceChild(document.createTextNode('text'), documentElement)).toThrow(
+				"Nodes of type '#text' may not be inserted inside nodes of type '#document'."
+			);
+			expect(document.documentElement).toBe(documentElement);
+		});
+
+		it('Leaves the document element in place when a document fragment has two elements.', () => {
+			const documentElement = document.documentElement;
+			const fragment = document.createDocumentFragment();
+
+			fragment.appendChild(document.createElement('html'));
+			fragment.appendChild(document.createElement('html'));
+
+			expect(() => document.replaceChild(fragment, documentElement)).toThrow(
+				'Only one element on document allowed.'
+			);
+			expect(document.documentElement).toBe(documentElement);
+			expect(fragment.childNodes.length).toBe(2);
+		});
+
+		it('Leaves the old child in place when the new child contains the parent.', () => {
+			const grandparent = document.createElement('div');
+			const parent = document.createElement('div');
+			const child = document.createElement('span');
+
+			grandparent.appendChild(parent);
+			parent.appendChild(child);
+
+			expect(() => parent.replaceChild(grandparent, child)).toThrow(
+				'The new child element contains the parent.'
+			);
+			expect(Array.from(parent.childNodes)).toEqual([child]);
+		});
+
 		it('Inserts a Node before another reference Node.', () => {
 			const child1 = document.createElement('span');
 			const child2 = document.createElement('span');

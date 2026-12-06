@@ -330,6 +330,16 @@ describe('HTMLButtonElement', () => {
 			element.popoverTargetElement = target;
 			expect(element.popoverTargetElement).toBe(target);
 		});
+
+		it('Returns the element targeted by the popovertarget attribute', () => {
+			const target = document.createElement('div');
+			target.id = 'my-popover';
+			document.body.appendChild(target);
+			document.body.appendChild(element);
+
+			element.setAttribute('popovertarget', 'my-popover');
+			expect(element.popoverTargetElement).toBe(target);
+		});
 	});
 
 	describe('set popoverTargetElement()', () => {
@@ -344,7 +354,7 @@ describe('HTMLButtonElement', () => {
 				element.popoverTargetElement = <HTMLElement>(<unknown>'test');
 			}).toThrow(
 				new TypeError(
-					`Failed to set the 'popoverTargetElement' property on 'HTMLInputElement': Failed to convert value to 'Element'.`
+					`Failed to set the 'popoverTargetElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.`
 				)
 			);
 		});
@@ -466,6 +476,66 @@ describe('HTMLButtonElement', () => {
 	}
 
 	describe('dispatchEvent()', () => {
+		it('Dispatches a "click" event to its listeners even if the button is disabled.', () => {
+			const button = <HTMLButtonElement>document.createElement('button');
+
+			let clickCount = 0;
+
+			button.disabled = true;
+			button.addEventListener('click', () => clickCount++);
+
+			document.body.appendChild(button);
+
+			const returnValue = button.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true })
+			);
+
+			expect(clickCount).toBe(1);
+			expect(returnValue).toBe(true);
+		});
+
+		it('Doesn\'t submit form if type is "submit" and the button is disabled.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			const button = <HTMLButtonElement>document.createElement('button');
+
+			let submitTriggeredCount = 0;
+			let clickCount = 0;
+
+			button.disabled = true;
+			button.addEventListener('click', () => clickCount++);
+
+			form.appendChild(button);
+
+			document.body.appendChild(form);
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(clickCount).toBe(1);
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Doesn\'t reset form if type is "reset" and the button is disabled.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			const button = <HTMLButtonElement>document.createElement('button');
+
+			let resetTriggeredCount = 0;
+
+			button.type = 'reset';
+			button.disabled = true;
+
+			form.appendChild(button);
+
+			document.body.appendChild(form);
+
+			form.addEventListener('reset', () => resetTriggeredCount++);
+
+			button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(resetTriggeredCount).toBe(0);
+		});
+
 		it('Submits form if type is "submit" and is a "click" event.', () => {
 			const form = <HTMLFormElement>document.createElement('form');
 			const button = <HTMLButtonElement>document.createElement('button');
@@ -552,6 +622,361 @@ describe('HTMLButtonElement', () => {
 			button.click();
 
 			expect(resetTriggeredCount).toBe(1);
+		});
+
+		it('Opens popover if popovertargetaction is show.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'show');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			// Clicking the button again should do nothing and not throw an error.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+		});
+
+		it('Hides popover if popovertargetaction is hide.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			popover.showPopover();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'hide');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			// Clicking the button again should do nothing and not throw an error.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Toggles popover if popovertargetaction is toggle.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.setAttribute('popovertarget', 'popover');
+			element.setAttribute('popovertargetaction', 'toggle');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Default action is toggle.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+			expect(popover.matches(':popover-open')).toBe(false);
+
+			element.setAttribute('popovertarget', 'popover');
+			// popovertargetaction attribute is not set.
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Works with type="button".', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			element.type = 'button';
+			element.setAttribute('popovertarget', 'popover');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Works with type="reset".', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			element.type = 'reset';
+			element.setAttribute('popovertarget', 'popover');
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(true);
+
+			element.click();
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Passes button as source to beforetoggle event.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.id = 'popover';
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			let sourceReceived: EventTarget | null = null;
+			popover.addEventListener('beforetoggle', (event) => {
+				sourceReceived = (<ToggleEvent>event).source;
+			});
+
+			element.setAttribute('popovertarget', 'popover');
+			element.click();
+			expect(sourceReceived).toBe(element);
+		});
+	});
+
+	describe('click()', () => {
+		it('Doesn\'t dispatch a "click" event if the button is disabled.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			const button = <HTMLButtonElement>document.createElement('button');
+
+			let submitTriggeredCount = 0;
+			let clickCount = 0;
+
+			button.disabled = true;
+			button.addEventListener('click', () => clickCount++);
+
+			form.appendChild(button);
+
+			document.body.appendChild(form);
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			button.click();
+
+			expect(clickCount).toBe(0);
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Submits form when a "click" event is dispatched on a descendant of the button.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<button><span>Send</span></button>';
+			document.body.appendChild(form);
+
+			const button = <HTMLButtonElement>form.querySelector('button');
+			const span = <HTMLElement>form.querySelector('span');
+			const submitters: Array<HTMLElement | null> = [];
+
+			form.addEventListener('submit', (event) => submitters.push((<SubmitEvent>event).submitter));
+
+			span.click();
+			span.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(submitters).toEqual([button, button]);
+		});
+
+		it('Resets form when a "click" event is dispatched on a descendant of the button.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<button type="reset"><span>Reset</span></button>';
+			document.body.appendChild(form);
+
+			let resetTriggeredCount = 0;
+
+			form.addEventListener('reset', () => resetTriggeredCount++);
+
+			(<HTMLElement>form.querySelector('span')).click();
+
+			expect(resetTriggeredCount).toBe(1);
+		});
+
+		it('Submits form when propagation of the "click" event is stopped by a descendant.', () => {
+			for (const method of ['stopPropagation', 'stopImmediatePropagation']) {
+				const form = <HTMLFormElement>document.createElement('form');
+				form.innerHTML = '<button><span>Send</span></button>';
+				document.body.appendChild(form);
+
+				const span = <HTMLElement>form.querySelector('span');
+				let submitTriggeredCount = 0;
+
+				form.addEventListener('submit', () => submitTriggeredCount++);
+				span.addEventListener('click', (event) => event[method]());
+
+				span.click();
+
+				expect(submitTriggeredCount).toBe(1);
+			}
+		});
+
+		it('Does not submit form when the "click" event is cancelled during any phase.', () => {
+			for (const listenerTarget of ['span', 'button', 'documentCapture', 'documentBubble']) {
+				const form = <HTMLFormElement>document.createElement('form');
+				form.innerHTML = '<button><span>Send</span></button>';
+				document.body.appendChild(form);
+
+				const span = <HTMLElement>form.querySelector('span');
+				const target = {
+					span,
+					button: <HTMLButtonElement>form.querySelector('button'),
+					documentCapture: document,
+					documentBubble: document
+				}[listenerTarget];
+				const listener = (event: Event): void => event.preventDefault();
+				const capture = listenerTarget === 'documentCapture';
+				let submitTriggeredCount = 0;
+
+				form.addEventListener('submit', () => submitTriggeredCount++);
+				target.addEventListener('click', listener, { capture });
+
+				expect(
+					span.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+				).toBe(false);
+				expect(submitTriggeredCount).toBe(0);
+
+				target.removeEventListener('click', listener, { capture });
+			}
+		});
+
+		it('Does not submit form for a non-bubbling "click" event on a descendant.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<button><span>Send</span></button>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLElement>form.querySelector('span')).dispatchEvent(new MouseEvent('click'));
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Does not submit form for a "click" event that is not a MouseEvent.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<button><span>Send</span></button>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLElement>form.querySelector('span')).dispatchEvent(
+				new window.Event('click', { bubbles: true, cancelable: true })
+			);
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Does not submit form when a descendant of a disabled button is clicked.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<button disabled><span>Send</span></button>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLElement>form.querySelector('span')).click();
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Does not submit form when the button is a descendant of a disabled fieldset.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML =
+				'<fieldset disabled><div><button><span>Send</span></button></div></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLButtonElement>form.querySelector('button')).click();
+			(<HTMLElement>form.querySelector('span')).click();
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Submits form when the button is in the first legend of a disabled fieldset.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML =
+				'<fieldset disabled><legend><button><span>Send</span></button></legend><legend></legend></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLButtonElement>form.querySelector('button')).click();
+			(<HTMLElement>form.querySelector('span')).click();
+
+			expect(submitTriggeredCount).toBe(2);
+		});
+
+		it('Does not submit form when the button is in a legend that is not the first legend of a disabled fieldset.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML =
+				'<fieldset disabled><legend></legend><legend><button>Send</button></legend></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLButtonElement>form.querySelector('button')).click();
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Does not submit form when the button is in the first legend of a fieldset inside another disabled fieldset.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML =
+				'<fieldset disabled><fieldset><legend><button>Send</button></legend></fieldset></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLButtonElement>form.querySelector('button')).click();
+
+			expect(submitTriggeredCount).toBe(0);
+		});
+
+		it('Does not submit form when the button is in the first legend of a disabled fieldset inside another disabled fieldset.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML =
+				'<fieldset disabled><fieldset disabled><legend><button>Send</button></legend></fieldset></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			const button = <HTMLButtonElement>form.querySelector('button');
+			button.click();
+
+			expect(submitTriggeredCount).toBe(0);
+			expect(button.matches(':disabled')).toBe(true);
+		});
+
+		it('Submits form when the fieldset is enabled again.', () => {
+			const form = <HTMLFormElement>document.createElement('form');
+			form.innerHTML = '<fieldset disabled><button>Send</button></fieldset>';
+			document.body.appendChild(form);
+
+			let submitTriggeredCount = 0;
+
+			form.addEventListener('submit', () => submitTriggeredCount++);
+
+			(<HTMLElement>form.querySelector('fieldset')).removeAttribute('disabled');
+			(<HTMLButtonElement>form.querySelector('button')).click();
+
+			expect(submitTriggeredCount).toBe(1);
 		});
 	});
 });

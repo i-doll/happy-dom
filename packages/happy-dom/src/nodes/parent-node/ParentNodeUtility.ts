@@ -5,7 +5,6 @@ import type Element from '../element/Element.js';
 import Node from '../node/Node.js';
 import NamespaceURI from '../../config/NamespaceURI.js';
 import HTMLCollection from '../element/HTMLCollection.js';
-import QuerySelector from '../../query-selector/QuerySelector.js';
 import type ICachedResult from '../node/ICachedResult.js';
 
 /**
@@ -83,13 +82,33 @@ export default class ParentNodeUtility {
 		parentNode: Element | DocumentFragment | Document,
 		className: string
 	): HTMLCollection<Element> {
-		return new HTMLCollection(
-			PropertySymbol.illegalConstructor,
-			() =>
-				QuerySelector.querySelectorAll(parentNode, `.${className.replace(/\s+/gm, '.')}`)[
-					PropertySymbol.items
-				]
-		);
+		// Per the DOM spec, the argument is split on ASCII whitespace and each
+		// token is compared as a plain class name (no CSS selector involved).
+		const tokens = String(className)
+			.split(/[\t\n\f\r ]+/)
+			.filter((token) => token !== '');
+
+		const find = (parent: Element | DocumentFragment | Document): Element[] => {
+			if (tokens.length === 0) {
+				return [];
+			}
+
+			const elements: Element[] = [];
+
+			for (const element of (<DocumentFragment>parent)[PropertySymbol.elementArray]) {
+				if (tokens.every((token) => element.classList.contains(token))) {
+					elements.push(<Element>element);
+				}
+
+				for (const foundElement of find(<Element>element)) {
+					elements.push(foundElement);
+				}
+			}
+
+			return elements;
+		};
+
+		return new HTMLCollection<Element>(PropertySymbol.illegalConstructor, () => find(parentNode));
 	}
 
 	/**
@@ -161,12 +180,12 @@ export default class ParentNodeUtility {
 		tagName: string
 	): HTMLCollection<Element> {
 		// When the namespace is HTML, the tag name is case-insensitive.
-		const formattedTagName =
+		const isHTML =
 			namespaceURI === NamespaceURI.html &&
-			parentNode[PropertySymbol.ownerDocument][PropertySymbol.contentType] === 'text/html'
-				? tagName.toUpperCase()
-				: tagName;
+			parentNode[PropertySymbol.ownerDocument][PropertySymbol.contentType] === 'text/html';
+		const formattedTagName = isHTML ? tagName.toUpperCase() : tagName;
 		const includeAll = tagName === '*';
+		const cacheKey = `${namespaceURI}:${tagName}`;
 
 		const find = (
 			parent: Element | DocumentFragment | Document,
@@ -176,7 +195,9 @@ export default class ParentNodeUtility {
 
 			for (const element of (<DocumentFragment>parent)[PropertySymbol.elementArray]) {
 				if (
-					(includeAll || element[PropertySymbol.tagName] === formattedTagName) &&
+					(includeAll ||
+						(isHTML ? element[PropertySymbol.tagName] : element[PropertySymbol.localName]) ===
+							formattedTagName) &&
 					element[PropertySymbol.namespaceURI] === namespaceURI
 				) {
 					elements.push(<Element>element);
@@ -194,7 +215,7 @@ export default class ParentNodeUtility {
 
 		const query = (): Element[] => {
 			const cache = parentNode[PropertySymbol.cache].elementsByTagNameNS;
-			const cachedItems = cache.get(tagName);
+			const cachedItems = cache.get(cacheKey);
 
 			if (cachedItems?.result) {
 				return cachedItems.result;
@@ -204,7 +225,7 @@ export default class ParentNodeUtility {
 			const items = find(parentNode, cachedResult);
 
 			cachedResult.result = items;
-			cache.set(tagName, cachedResult);
+			cache.set(cacheKey, cachedResult);
 
 			return items;
 		};

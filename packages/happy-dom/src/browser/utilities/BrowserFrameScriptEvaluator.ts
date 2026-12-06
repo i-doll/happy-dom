@@ -5,6 +5,7 @@ import ModuleFactory from '../../module/ModuleFactory.js';
 import type IBrowserFrame from '../types/IBrowserFrame.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import { Script } from 'vm';
+import BrowserFrameURL from './BrowserFrameURL.js';
 
 /**
  * Browser frame script evaluator.
@@ -47,7 +48,8 @@ export default class BrowserFrameScriptEvaluator {
 		const window = frame.window;
 
 		if (options?.code) {
-			const url = options.url ? new URL(options.url, window.location.href) : window.location;
+			const windowURL = BrowserFrameURL.getWindowURL(frame, window) || new URL('about:blank');
+			const url = options.url ? new URL(options.url, windowURL) : windowURL;
 			const source = options.code;
 
 			switch (options?.type || 'esm') {
@@ -62,7 +64,8 @@ export default class BrowserFrameScriptEvaluator {
 		}
 
 		if (options?.url) {
-			const module = await new ModuleFactory(window, window.location).getModule(options.url, {
+			const windowURL = BrowserFrameURL.getWindowURL(frame, window) || new URL('about:blank');
+			const module = await new ModuleFactory(window, windowURL).getModule(options.url, {
 				with: { type: options.type || 'esm' }
 			});
 			return await module.evaluate();

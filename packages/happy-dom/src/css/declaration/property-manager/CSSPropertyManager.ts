@@ -9,10 +9,19 @@ const TO_STRING_SHORTHAND_PROPERTIES = [
 	['margin'],
 	['padding'],
 	['border', ['border-width', 'border-style', 'border-color', 'border-image']],
+	['border-top'],
+	['border-right'],
+	['border-bottom'],
+	['border-left'],
+	['outline'],
+	['flex'],
 	['border-radius'],
 	['background', 'background-position'],
-	['font']
+	['font'],
+	['overflow']
 ];
+
+const OVERFLOW_VISIBLE: ICSSPropertyValue = { value: 'visible', important: false };
 
 interface ICachedParsedProperty {
 	keys: string[];
@@ -92,6 +101,8 @@ export default class CSSPropertyManager {
 				return CSSPropertyGetParser.getFlex(this.properties);
 			case 'font':
 				return CSSPropertyGetParser.getFont(this.properties);
+			case 'overflow':
+				return CSSPropertyGetParser.getOverflow(this.properties);
 		}
 
 		return this.properties[name] || null;
@@ -242,6 +253,10 @@ export default class CSSPropertyManager {
 				delete this.properties['margin-right'];
 				delete this.properties['margin-bottom'];
 				delete this.properties['margin-left'];
+				break;
+			case 'overflow':
+				delete this.properties['overflow-x'];
+				delete this.properties['overflow-y'];
 				break;
 		}
 	}
@@ -537,6 +552,15 @@ export default class CSSPropertyManager {
 			case 'aspect-ratio':
 				properties = CSSPropertySetParser.getAspectRatio(value, important);
 				break;
+			case 'overflow':
+				properties = CSSPropertySetParser.getOverflow(value, important);
+				break;
+			case 'overflow-x':
+				properties = CSSPropertySetParser.getOverflowX(value, important);
+				break;
+			case 'overflow-y':
+				properties = CSSPropertySetParser.getOverflowY(value, important);
+				break;
 			default:
 				//  If the property name starts with '--', it's a CSS variable
 				if ((name[0] === '-' && name[1] === '-') || CSSPropertyList.kebabCase[<'color'>name]) {
@@ -567,6 +591,54 @@ export default class CSSPropertyManager {
 			parsedPropertyCacheEntries++;
 		}
 		return keys;
+	}
+
+	/**
+	 * Applies CSS Overflow computed-value rules for overflow-x/overflow-y.
+	 *
+	 * @see https://drafts.csswg.org/css-overflow-3/#overflow-properties
+	 */
+	public applyOverflowComputedValues(): void {
+		const x = this.properties['overflow-x'];
+		const y = this.properties['overflow-y'];
+
+		if (!x && !y) {
+			this.properties['overflow-x'] = OVERFLOW_VISIBLE;
+			this.properties['overflow-y'] = OVERFLOW_VISIBLE;
+			return;
+		}
+
+		const specifiedX = x?.value || 'visible';
+		const specifiedY = y?.value || 'visible';
+		const computedX = this.resolveOverflowCrossAxis(specifiedX, specifiedY);
+		const computedY = this.resolveOverflowCrossAxis(specifiedY, specifiedX);
+
+		if (!x || x.value !== computedX) {
+			this.properties['overflow-x'] = { value: computedX, important: x?.important || false };
+		}
+		if (!y || y.value !== computedY) {
+			this.properties['overflow-y'] = { value: computedY, important: y?.important || false };
+		}
+	}
+
+	/**
+	 * Resolves one overflow axis against its peer per the CSS Overflow cross-axis rule.
+	 *
+	 * @param axis Axis value.
+	 * @param other Other axis value.
+	 * @returns Computed axis value.
+	 */
+	private resolveOverflowCrossAxis(axis: string, other: string): string {
+		if (other === 'visible' || other === 'clip') {
+			return axis;
+		}
+		if (axis === 'visible') {
+			return 'auto';
+		}
+		if (axis === 'clip') {
+			return 'hidden';
+		}
+		return axis;
 	}
 
 	/**

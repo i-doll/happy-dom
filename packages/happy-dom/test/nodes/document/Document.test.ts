@@ -769,6 +769,18 @@ describe('Document', () => {
 			document.location.href = 'http://localhost:8080/path/to/file.html';
 			expect(document.URL).toBe('http://localhost:8080/path/to/file.html');
 		});
+
+		it('Uses the document URL when the internal window location is overwritten.', () => {
+			window.happyDOM.setURL('https://example.com/path/');
+			window[PropertySymbol.location] = <(typeof window)[PropertySymbol.location]>(
+				(<unknown>new URL('https://victim.com/'))
+			);
+
+			expect(document.URL).toBe('https://example.com/path/');
+			expect(document.documentURI).toBe('https://example.com/path/');
+			expect(document.domain).toBe('example.com');
+			expect(document.baseURI).toBe('https://example.com/path/');
+		});
 	});
 
 	describe('get documentURI()', () => {
@@ -1214,6 +1226,32 @@ describe('Document', () => {
 			expect(element instanceof HTMLElement).toBe(true);
 		});
 
+		it('Creates an HTMLElement for the "search" element.', () => {
+			const element = document.createElement('search');
+			expect(element.tagName).toBe('SEARCH');
+			expect(element.constructor.name).toBe('HTMLElement');
+			expect(element instanceof HTMLUnknownElement).toBe(false);
+		});
+
+		it('Keeps the case and uses a null namespace in XML documents.', () => {
+			const xmlDocument = new window.DOMParser().parseFromString('<root/>', 'text/xml');
+			const element = xmlDocument.createElement('myNode');
+			expect(element.tagName).toBe('myNode');
+			expect(element.localName).toBe('myNode');
+			expect(element.namespaceURI).toBe(null);
+			expect(element instanceof HTMLElement).toBe(false);
+		});
+
+		it('Keeps the case and uses the HTML namespace in XHTML documents.', () => {
+			const xhtmlDocument = new window.DOMParser().parseFromString(
+				'<html xmlns="http://www.w3.org/1999/xhtml"></html>',
+				'application/xhtml+xml'
+			);
+			const element = xhtmlDocument.createElement('myNode');
+			expect(element.localName).toBe('myNode');
+			expect(element.namespaceURI).toBe(NamespaceURI.html);
+		});
+
 		it('Creates an HTMLUnknownElement if not a custom element and is not matching any known tag.', () => {
 			const element = document.createElement('unknown');
 			expect(element instanceof HTMLUnknownElement).toBe(true);
@@ -1348,7 +1386,7 @@ describe('Document', () => {
 
 			expect(attribute instanceof window.Attr).toBe(true);
 
-			expect(attribute.value).toBe(null);
+			expect(attribute.value).toBe('');
 			expect(attribute.name).toBe('key1');
 			expect(attribute.namespaceURI).toBe(null);
 			expect(attribute.specified).toBe(true);
@@ -1363,7 +1401,7 @@ describe('Document', () => {
 
 			expect(attribute instanceof Attr).toBe(true);
 
-			expect(attribute.value).toBe(null);
+			expect(attribute.value).toBe('');
 			expect(attribute.name).toBe('KEY1');
 			expect(attribute.namespaceURI).toBe(NamespaceURI.html);
 			expect(attribute.specified).toBe(true);
@@ -1375,7 +1413,7 @@ describe('Document', () => {
 			const attribute = document.createAttributeNS(NamespaceURI.svg, 'KEY1');
 			expect(attribute instanceof Attr).toBe(true);
 
-			expect(attribute.value).toBe(null);
+			expect(attribute.value).toBe('');
 			expect(attribute.name).toBe('KEY1');
 			expect(attribute.namespaceURI).toBe(NamespaceURI.svg);
 			expect(attribute.specified).toBe(true);

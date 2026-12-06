@@ -19,6 +19,15 @@ export default class DocumentFragment extends Node {
 	public declare cloneNode: (deep?: boolean) => DocumentFragment;
 
 	/**
+	 * Node name.
+	 *
+	 * @returns Node name.
+	 */
+	public get nodeName(): string {
+		return '#document-fragment';
+	}
+
+	/**
 	 * Returns the document fragment children.
 	 */
 	public get children(): HTMLCollection<Element> {
@@ -87,8 +96,9 @@ export default class DocumentFragment extends Node {
 		while (childNodes.length) {
 			this.removeChild(childNodes[0]);
 		}
-		if (textContent) {
-			this.appendChild(this[PropertySymbol.ownerDocument].createTextNode(textContent));
+		const text = textContent === null || textContent === undefined ? '' : String(textContent);
+		if (text) {
+			this.appendChild(this[PropertySymbol.ownerDocument].createTextNode(text));
 		}
 	}
 

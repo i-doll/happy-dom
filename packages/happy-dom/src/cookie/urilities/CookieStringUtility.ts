@@ -39,6 +39,9 @@ export default class CookieStringUtility {
 			return null;
 		}
 
+		let expires: Date | null = null;
+		let maxAge: number | null = null;
+
 		for (const part of parts) {
 			const index = part.indexOf('=');
 			const key =
@@ -47,10 +50,13 @@ export default class CookieStringUtility {
 
 			switch (key) {
 				case 'expires':
-					cookie.expires = new Date(value);
+					expires = new Date(value);
 					break;
 				case 'max-age':
-					cookie.expires = new Date(parseInt(value, 10) * 1000 + Date.now());
+					// Invalid Max-Age values are ignored.
+					if (/^-?\d+$/.test(value)) {
+						maxAge = parseInt(value, 10);
+					}
 					break;
 				case 'domain':
 					cookie.domain = value;
@@ -77,6 +83,13 @@ export default class CookieStringUtility {
 					}
 					break;
 			}
+		}
+
+		// Max-Age takes precedence over Expires regardless of order.
+		if (maxAge !== null) {
+			cookie.expires = maxAge <= 0 ? new Date(0) : new Date(maxAge * 1000 + Date.now());
+		} else if (expires !== null) {
+			cookie.expires = expires;
 		}
 
 		const lowerKey = cookie.key.toLowerCase();

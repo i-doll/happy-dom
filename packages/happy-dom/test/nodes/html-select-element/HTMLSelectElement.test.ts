@@ -144,6 +144,23 @@ describe('HTMLSelectElement', () => {
 
 			expect(dispatchedEvent).toBeNull();
 		});
+
+		it('Keeps selectedOptions up to date even when it was read (and its cache warmed) before the value change.', () => {
+			const option1 = <HTMLOptionElement>document.createElement('option');
+			const option2 = <HTMLOptionElement>document.createElement('option');
+			option1.value = 'option1';
+			option2.value = 'option2';
+			element.appendChild(option1);
+			element.appendChild(option2);
+
+			element.value = 'option1';
+
+			expect(element.selectedOptions[0] === option1).toBe(true);
+
+			element.value = 'option2';
+
+			expect(element.selectedOptions[0] === option2).toBe(true);
+		});
 	});
 
 	for (const property of ['disabled', 'autofocus', 'required', 'multiple']) {
@@ -162,6 +179,30 @@ describe('HTMLSelectElement', () => {
 			});
 		});
 	}
+
+	describe('get size()', () => {
+		it('Returns 0 when attribute is absent.', () => {
+			expect(element.size).toBe(0);
+		});
+
+		it('Returns numeric attribute value.', () => {
+			element.setAttribute('size', '3');
+			expect(element.size).toBe(3);
+		});
+
+		it('Returns 0 for invalid attribute value.', () => {
+			element.setAttribute('size', 'invalid');
+			expect(element.size).toBe(0);
+		});
+	});
+
+	describe('set size()', () => {
+		it('Sets attribute value.', () => {
+			element.size = 3;
+			expect(element.getAttribute('size')).toBe('3');
+			expect(element.size).toBe(3);
+		});
+	});
 
 	describe(`get name()`, () => {
 		it('Returns attribute value.', () => {
@@ -209,6 +250,29 @@ describe('HTMLSelectElement', () => {
 			option2.removeAttribute('selected');
 
 			expect(element.selectedIndex).toBe(0);
+		});
+
+		it('Stays up to date when an <option selected> is appended after "options" was read and its cache warmed.', () => {
+			document.body.appendChild(element);
+
+			const option1 = document.createElement('option');
+			const option2 = document.createElement('option');
+			const option3 = document.createElement('option');
+
+			option1.textContent = 'a';
+			option2.textContent = 'b';
+			option3.textContent = 'c';
+			option3.setAttribute('selected', '');
+
+			element.appendChild(option1);
+			// Reading "options" warms the select's querySelectorAll('option') cache.
+			void element.options.length;
+			element.appendChild(option2);
+			void element.options.length;
+			element.appendChild(option3);
+
+			expect(element.selectedIndex).toBe(2);
+			expect(element.value).toBe('c');
 		});
 	});
 
@@ -264,6 +328,29 @@ describe('HTMLSelectElement', () => {
 
 			expect(element.selectedOptions.length).toBe(1);
 			expect(element.selectedOptions[0] === option1).toBe(true);
+		});
+
+		it('Stays up to date when options are selected/deselected via the "selected" property instead of the "selected" attribute.', () => {
+			// https://github.com/capricorn86/happy-dom/issues/1594
+			element.setAttribute('multiple', '');
+			const option1 = document.createElement('option');
+			const option2 = document.createElement('option');
+			const option3 = document.createElement('option');
+
+			element.appendChild(option1);
+			element.appendChild(option2);
+			element.appendChild(option3);
+
+			option1.selected = true;
+			option2.selected = true;
+			option3.selected = false;
+
+			expect(element.selectedOptions.length).toBe(2);
+
+			option1.selected = false;
+
+			expect(element.selectedOptions.length).toBe(1);
+			expect(element.selectedOptions[0] === option2).toBe(true);
 		});
 	});
 
@@ -323,6 +410,22 @@ describe('HTMLSelectElement', () => {
 			element.selectedIndex = 1;
 
 			expect(dispatchedEvent).toBeNull();
+		});
+
+		it('Keeps selectedOptions up to date even when it was read (and its cache warmed) before the index change.', () => {
+			const option1 = document.createElement('option');
+			const option2 = document.createElement('option');
+
+			element.appendChild(option1);
+			element.appendChild(option2);
+
+			element.selectedIndex = 0;
+
+			expect(element.selectedOptions[0] === option1).toBe(true);
+
+			element.selectedIndex = 1;
+
+			expect(element.selectedOptions[0] === option2).toBe(true);
 		});
 	});
 
@@ -517,6 +620,54 @@ describe('HTMLSelectElement', () => {
 			expect(element.options[0] === option1).toBe(true);
 			expect(element.options[1] === option3).toBe(true);
 			expect(element.options[2] === option2).toBe(true);
+		});
+
+		it('Appends the option when the index is out of range.', () => {
+			const option1 = <HTMLOptionElement>document.createElement('option');
+			const option2 = <HTMLOptionElement>document.createElement('option');
+
+			element.add(option1);
+			element.add(option2, 2);
+
+			expect(element.length).toBe(2);
+			expect(element.children.length).toBe(2);
+			expect(element.options.length).toBe(2);
+			expect(element[0] === option1).toBe(true);
+			expect(element[1] === option2).toBe(true);
+			expect(element.children[0] === option1).toBe(true);
+			expect(element.children[1] === option2).toBe(true);
+			expect(element.options[0] === option1).toBe(true);
+			expect(element.options[1] === option2).toBe(true);
+		});
+
+		it('Appends the option when the index is negative.', () => {
+			const option1 = <HTMLOptionElement>document.createElement('option');
+			const option2 = <HTMLOptionElement>document.createElement('option');
+
+			element.add(option1);
+			element.add(option2, -1);
+
+			expect(element.options.length).toBe(2);
+			expect(element.options[0] === option1).toBe(true);
+			expect(element.options[1] === option2).toBe(true);
+		});
+
+		it('Appends the option when the index is out of range and the select is empty.', () => {
+			const option1 = <HTMLOptionElement>document.createElement('option');
+
+			element.add(option1, 0);
+
+			expect(element.options.length).toBe(1);
+			expect(element.options[0] === option1).toBe(true);
+		});
+
+		it('Throws an exception when the option element to insert before is not a child of the select element.', () => {
+			const option1 = <HTMLOptionElement>document.createElement('option');
+			const option2 = <HTMLOptionElement>document.createElement('option');
+
+			expect(() => element.add(option1, option2)).toThrow(
+				"Failed to execute 'add' on 'HTMLFormElement': The node before which the new node is to be inserted before is not a child of this node."
+			);
 		});
 	});
 

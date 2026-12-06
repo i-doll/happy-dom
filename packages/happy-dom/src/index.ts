@@ -45,6 +45,9 @@ import StylePropertyMap from './css/style-property-map/StylePropertyMap.js';
 import StylePropertyMapReadOnly from './css/style-property-map/StylePropertyMapReadOnly.js';
 import CustomElementRegistry from './custom-element/CustomElementRegistry.js';
 import DOMParser from './dom-parser/DOMParser.js';
+import XPathEvaluator from './xpath/XPathEvaluator.js';
+import XPathExpression from './xpath/XPathExpression.js';
+import XPathResult from './xpath/XPathResult.js';
 import DOMRect from './dom/DOMRect.js';
 import DOMRectReadOnly from './dom/DOMRectReadOnly.js';
 import DataTransfer from './event/DataTransfer.js';
@@ -66,10 +69,13 @@ import InputEvent from './event/events/InputEvent.js';
 import KeyboardEvent from './event/events/KeyboardEvent.js';
 import MediaQueryListEvent from './event/events/MediaQueryListEvent.js';
 import MouseEvent from './event/events/MouseEvent.js';
+import PageTransitionEvent from './event/events/PageTransitionEvent.js';
 import PointerEvent from './event/events/PointerEvent.js';
 import PopStateEvent from './event/events/PopStateEvent.js';
 import ProgressEvent from './event/events/ProgressEvent.js';
+import PromiseRejectionEvent from './event/events/PromiseRejectionEvent.js';
 import SubmitEvent from './event/events/SubmitEvent.js';
+import ToggleEvent from './event/events/ToggleEvent.js';
 import TouchEvent from './event/events/TouchEvent.js';
 import WheelEvent from './event/events/WheelEvent.js';
 import DOMException from './exception/DOMException.js';
@@ -185,6 +191,7 @@ import XMLDocument from './nodes/xml-document/XMLDocument.js';
 import PermissionStatus from './permissions/PermissionStatus.js';
 import Permissions from './permissions/Permissions.js';
 import Range from './range/Range.js';
+import StaticRange from './range/StaticRange.js';
 import ResizeObserver from './resize-observer/ResizeObserver.js';
 import Screen from './screen/Screen.js';
 import ScreenDetailed from './screen/ScreenDetailed.js';
@@ -196,6 +203,7 @@ import NodeIterator from './tree-walker/NodeIterator.js';
 import TreeWalker from './tree-walker/TreeWalker.js';
 import URL from './url/URL.js';
 import WebSocket from './web-socket/WebSocket.js';
+import BroadcastChannel from './broadcast-channel/BroadcastChannel.js';
 import BrowserWindow from './window/BrowserWindow.js';
 import DetachedWindowAPI from './window/DetachedWindowAPI.js';
 import GlobalWindow from './window/GlobalWindow.js';
@@ -236,8 +244,11 @@ import type IInputEventInit from './event/events/IInputEventInit.js';
 import type IKeyboardEventInit from './event/events/IKeyboardEventInit.js';
 import type IMediaQueryListInit from './event/events/IMediaQueryListInit.js';
 import type IMouseEventInit from './event/events/IMouseEventInit.js';
+import type IPageTransitionEventInit from './event/events/IPageTransitionEventInit.js';
 import type IProgressEventInit from './event/events/IProgressEventInit.js';
+import type IPromiseRejectionEventInit from './event/events/IPromiseRejectionEventInit.js';
 import type ISubmitEventInit from './event/events/ISubmitEventInit.js';
+import type IToggleEventInit from './event/events/IToggleEventInit.js';
 import type ITouchEventInit from './event/events/ITouchEventInit.js';
 import type IWheelEventInit from './event/events/IWheelEventInit.js';
 import type IFetchInterceptor from './fetch/types/IFetchInterceptor.js';
@@ -273,11 +284,14 @@ export type {
 	IKeyboardEventInit,
 	IMediaQueryListInit,
 	IMouseEventInit,
+	IPageTransitionEventInit,
 	IOptionalBrowserSettings,
 	IOptionalCookie,
 	IProgressEventInit,
+	IPromiseRejectionEventInit,
 	ISubmitEventInit,
 	ISyncResponse,
+	IToggleEventInit,
 	ITouchEventInit,
 	ITouchInit,
 	IUIEventInit,
@@ -340,6 +354,9 @@ export {
 	DocumentTimeline,
 	DOMException,
 	DOMParser,
+	XPathEvaluator,
+	XPathExpression,
+	XPathResult,
 	DOMRect,
 	DOMRectReadOnly,
 	Element,
@@ -448,12 +465,15 @@ export {
 	OffscreenCanvas,
 	Permissions,
 	PermissionStatus,
+	PageTransitionEvent,
 	PointerEvent,
 	PopStateEvent,
 	ProcessingInstruction,
 	ProgressEvent,
+	PromiseRejectionEvent,
 	PropertySymbol,
 	Range,
+	StaticRange,
 	RemotePlayback,
 	Request,
 	ResizeObserver,
@@ -475,6 +495,7 @@ export {
 	TextTrackCue,
 	TextTrackCueList,
 	TextTrackList,
+	ToggleEvent,
 	Touch,
 	TouchEvent,
 	TreeWalker,
@@ -487,6 +508,7 @@ export {
 	VirtualConsolePrinter,
 	VTTCue,
 	WebSocket,
+	BroadcastChannel,
 	WheelEvent,
 	Window,
 	XMLDocument,

@@ -6,6 +6,8 @@ import ServerRendererConfigurationFactory from '../src/utilities/ServerRendererC
 import Fetch from 'happy-dom/lib/fetch/Fetch.js';
 import Headers from 'happy-dom/lib/fetch/Headers.js';
 import type Response from 'happy-dom/lib/fetch/Response.js';
+import BrowserPage from 'happy-dom/lib/browser/BrowserPage.js';
+import { Window } from 'happy-dom';
 import MockedPageHTML from './MockedPageHTML.js';
 import MockedURLList from './MockedURLList.js';
 import ResponseCacheFileSystem from 'happy-dom/lib/fetch/cache/response/ResponseCacheFileSystem.js';
@@ -160,7 +162,7 @@ describe('ServerRendererBrowser', () => {
 				requestHeaders.push(headers);
 				return <Response>{
 					ok: true,
-					headers: new Headers({ key1: 'value', 'Cache-Control': 'max-age=3600' }),
+					headers: new Headers({ key1: 'value', 'cache-control': 'max-age=3600' }),
 					status: 200,
 					statusText: 'OK',
 					text: async () => MockedPageHTML
@@ -209,7 +211,7 @@ describe('ServerRendererBrowser', () => {
 					url,
 					content: null,
 					error: null,
-					headers: { key1: 'value', 'Cache-Control': 'max-age=3600' },
+					headers: { key1: 'value', 'cache-control': 'max-age=3600' },
 					outputFile: `./test-output/test-${index + 1}.html`,
 					pageConsole: '',
 					pageErrors: [],
@@ -219,7 +221,7 @@ describe('ServerRendererBrowser', () => {
 			);
 			expect(requestHeaders).toEqual([
 				{},
-				{ 'Request-Header-1': 'Value1', 'Request-Header-2': 'Value2' },
+				{ 'request-header-1': 'Value1', 'request-header-2': 'Value2' },
 				{},
 				{},
 				{},
@@ -323,6 +325,61 @@ The page may contain scripts with timer loops that prevent it from completing. Y
 			]);
 		});
 
+		it('Enforces a zero render timeout when debugging.', async () => {
+			const browserRenderer = new ServerRendererBrowser(
+				ServerRendererConfigurationFactory.createConfiguration({
+					browser: {
+						enableJavaScriptEvaluation: true,
+						suppressInsecureJavaScriptEnvironmentWarning: true
+					},
+					render: { timeout: 0 },
+					debug: true
+				})
+			);
+			try {
+				const [result] = await browserRenderer.render([
+					{ html: '<script>setTimeout(() => {}, 20)</script>' }
+				]);
+				expect(result.error).toContain('The page was not rendered within the defined time of 0ms');
+				expect(result.content).toBeNull();
+			} finally {
+				await browserRenderer.close();
+			}
+		});
+
+		it('Preserves the debug error when rendering resumes after the navigation deadline.', async () => {
+			const window = new Window();
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async () => {
+				return new window.Response('<script>function t(){ setTimeout(t, 10) } t()</script>');
+			});
+			const goto = BrowserPage.prototype.goto;
+			vi.spyOn(BrowserPage.prototype, 'goto').mockImplementation(async function (url, options) {
+				const response = await goto.call(this, url, options);
+				await new Promise((resolve) => setTimeout(resolve, 150));
+				return response;
+			});
+			const browserRenderer = new ServerRendererBrowser(
+				ServerRendererConfigurationFactory.createConfiguration({
+					browser: {
+						enableJavaScriptEvaluation: true,
+						suppressInsecureJavaScriptEnvironmentWarning: true
+					},
+					render: { timeout: 100 },
+					debug: true
+				})
+			);
+
+			try {
+				const [result] = await browserRenderer.render([{ url: 'https://example.com/gb/en/' }]);
+				expect(result.error).toContain('The maximum time was reached for "waitUntilComplete()".');
+				expect(result.error).toContain('1 task did not end in time.');
+				expect(result.content).toBeNull();
+			} finally {
+				await browserRenderer.close();
+				await window.happyDOM.close();
+			}
+		});
+
 		it('Handles debug error caused while waiting for the page to complete.', async () => {
 			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async () => {
 				return <Response>{
@@ -330,7 +387,8 @@ The page may contain scripts with timer loops that prevent it from completing. Y
 					headers: new Headers({ key1: 'value' }),
 					status: 200,
 					statusText: 'OK',
-					text: async () => `<script>function t(){ setTimeout(t, 10) } t()</script>`
+					text: async () =>
+						`<script>window.addEventListener('load', () => { function t(){ setTimeout(t, 10) } t() })</script>`
 				};
 			});
 
@@ -419,14 +477,14 @@ Timer #1
 					headers: { key1: 'value' },
 					outputFile: null,
 					pageConsole: `Error: Error
-    at https://example.com/gb/en/:1:59
+    at https://example.com/gb/en/:1:26
     at Timeout._onTimeout (/window/BrowserWindow.ts:0:0)
     at listOnTimeout (node:internal/timers:0:0)
     at processTimers (node:internal/timers:0:0)
 `,
 					pageErrors: [
 						`Error: Error
-    at https://example.com/gb/en/:1:59
+    at https://example.com/gb/en/:1:26
     at Timeout._onTimeout (/window/BrowserWindow.ts:0:0)
     at listOnTimeout (node:internal/timers:0:0)
     at processTimers (node:internal/timers:0:0)`
@@ -676,7 +734,7 @@ Timer #1
 			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async () => {
 				return <Response>{
 					ok: true,
-					headers: new Headers({ key1: 'value', 'Cache-Control': 'max-age=3600' }),
+					headers: new Headers({ key1: 'value', 'cache-control': 'max-age=3600' }),
 					status: 200,
 					statusText: 'OK',
 					text: async () => MockedPageHTML

@@ -5,6 +5,9 @@ import type HTMLInputElement from '../nodes/html-input-element/HTMLInputElement.
 import type HTMLFormElement from '../nodes/html-form-element/HTMLFormElement.js';
 import type BrowserWindow from '../window/BrowserWindow.js';
 import type HTMLButtonElement from '../nodes/html-button-element/HTMLButtonElement.js';
+import type HTMLSelectElement from '../nodes/html-select-element/HTMLSelectElement.js';
+import type HTMLElement from '../nodes/html-element/HTMLElement.js';
+import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 
 type FormDataEntry = {
@@ -56,15 +59,33 @@ export default class FormData implements Iterable<[string, string | File]> {
 		const items = form[PropertySymbol.getFormControlItems]();
 
 		for (const item of items) {
+			const htmlElement = <HTMLElement>item;
+
+			// Form-associated custom elements have no `name` IDL property - read the attribute.
+			if (HTMLElementUtility.isFormAssociatedCustomElement(htmlElement)) {
+				const elementName = item.name || item.getAttribute('name');
+				const value = htmlElement[PropertySymbol.internalsFormValue];
+
+				// A disabled element is barred from validation and left out of the entry list.
+				if (elementName && value != null && !htmlElement.hasAttribute('disabled')) {
+					if (value instanceof FormData) {
+						for (const [entryName, entryValue] of value) {
+							this.append(entryName, entryValue);
+						}
+					} else {
+						this.append(elementName, value);
+					}
+				}
+				continue;
+			}
+
 			const name = item.name;
 
-			if (name) {
+			// Disabled form controls are never part of the entry list, no matter their type.
+			// @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set
+			if (name && !(<HTMLInputElement>item).disabled) {
 				switch (item[PropertySymbol.tagName]) {
 					case 'INPUT':
-						if ((<HTMLInputElement>item).disabled) {
-							break;
-						}
-
 						switch ((<HTMLInputElement>item).type) {
 							case 'file': {
 								const files = (<HTMLInputElement>item)[PropertySymbol.files];
@@ -101,8 +122,16 @@ export default class FormData implements Iterable<[string, string | File]> {
 						}
 						break;
 					case 'TEXTAREA':
-					case 'SELECT':
 						this.append(name, (<HTMLInputElement>item).value);
+						break;
+					case 'SELECT':
+						if ((<HTMLSelectElement>item).multiple) {
+							for (const option of (<HTMLSelectElement>item).selectedOptions) {
+								this.append(name, option.value);
+							}
+						} else {
+							this.append(name, (<HTMLSelectElement>item).value);
+						}
 						break;
 				}
 			}
@@ -207,18 +236,29 @@ export default class FormData implements Iterable<[string, string | File]> {
 	/**
 	 * Sets a new value for an existing key inside a FormData object, or adds the key/value if it does not already exist.
 	 *
+	 * If there is more than one entry with the given key, the first one is replaced with the
+	 * new value and all subsequent entries with that key are removed.
+	 *
 	 * @param name Name.
 	 * @param value Value.
 	 * @param [filename] Filename.
 	 */
 	public set(name: string, value: string | Blob | File, filename?: string): void {
-		for (const entry of this.#entries) {
-			if (entry.name === name) {
-				entry.value = this.#parseValue(value, filename);
-				return;
+		let found = false;
+		this.#entries = this.#entries.filter((entry) => {
+			if (entry.name !== name) {
+				return true;
 			}
+			if (found) {
+				return false;
+			}
+			entry.value = this.#parseValue(value, filename);
+			found = true;
+			return true;
+		});
+		if (!found) {
+			this.append(name, value, filename);
 		}
-		this.append(name, value);
 	}
 
 	/**
@@ -274,7 +314,7 @@ export default class FormData implements Iterable<[string, string | File]> {
 	 */
 	#parseValue(value: string | Blob | File, filename?: string): string | File {
 		if (value instanceof File) {
-			if (filename) {
+			if (filename !== undefined) {
 				const file = new File([], filename, { type: value.type, lastModified: value.lastModified });
 				file[PropertySymbol.buffer] = value[PropertySymbol.buffer];
 				return file;
@@ -283,7 +323,7 @@ export default class FormData implements Iterable<[string, string | File]> {
 		}
 
 		if (value instanceof Blob) {
-			const file = new File([], 'blob', { type: value.type });
+			const file = new File([], filename !== undefined ? filename : 'blob', { type: value.type });
 			file[PropertySymbol.buffer] = value[PropertySymbol.buffer];
 			return file;
 		}

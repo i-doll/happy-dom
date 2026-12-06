@@ -1,7 +1,10 @@
 import EventTarget from '../../event/EventTarget.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import type Document from '../document/Document.js';
+import type DocumentType from '../document-type/DocumentType.js';
+import type ProcessingInstruction from '../processing-instruction/ProcessingInstruction.js';
 import type Element from '../element/Element.js';
+import type HTMLElement from '../html-element/HTMLElement.js';
 import NodeTypeEnum from './NodeTypeEnum.js';
 import NodeDocumentPositionEnum from './NodeDocumentPositionEnum.js';
 import NodeUtility from './NodeUtility.js';
@@ -72,6 +75,7 @@ function fastConnectSubtree(
 		node[PropertySymbol.textAreaNode] === null &&
 		node[PropertySymbol.formNode] === null &&
 		node[PropertySymbol.selectNode] === null &&
+		node[PropertySymbol.connectedToNode] === Node.prototype[PropertySymbol.connectedToNode] &&
 		(node[PropertySymbol.connectedToDocument] === defaultHtmlCtd ||
 			node[PropertySymbol.connectedToDocument] === defaultElCtd) &&
 		!(
@@ -201,6 +205,36 @@ function fastDisconnectSubtree(
 }
 
 /**
+ * Clears the computed style cache of the following element siblings and their descendants.
+ *
+ * @param element Element.
+ */
+function clearComputedStyleCacheOfFollowingSiblings(element: Element): void {
+	const siblings = element[PropertySymbol.parentNode]![PropertySymbol.elementArray];
+	const index = siblings.indexOf(element);
+
+	if (index === -1) {
+		return;
+	}
+
+	for (let i = index + 1, max = siblings.length; i < max; i++) {
+		const sibling = siblings[i];
+		const csCache = sibling[PropertySymbol.computedStyleCache];
+		if (csCache !== null) {
+			csCache.result = null;
+			sibling[PropertySymbol.computedStyleCache] = null;
+		}
+		const affectsCache = sibling[PropertySymbol.affectsCacheList];
+		if (affectsCache !== null && affectsCache.length) {
+			for (let j = 0, jMax = affectsCache.length; j < jMax; j++) {
+				affectsCache[j].result = null;
+			}
+			affectsCache.length = 0;
+		}
+	}
+}
+
+/**
  * Node.
  */
 export default class Node extends EventTarget {
@@ -248,6 +282,9 @@ export default class Node extends EventTarget {
 	public declare [PropertySymbol.rootNode]: Node | null;
 	public declare [PropertySymbol.styleNode]: HTMLStyleElement | SVGStyleElement | null;
 	public declare [PropertySymbol.textAreaNode]: HTMLTextAreaElement | null;
+	// Nearest ancestor <form> only, not the form owner. A "form" attribute is resolved
+	// separately by HTMLFormControlElementUtility.getFormOwner(); an attribute-resolved owner
+	// must never be stored here, or it would propagate to descendants that have no "form" attribute.
 	public declare [PropertySymbol.formNode]: HTMLFormElement | null;
 	public declare [PropertySymbol.selectNode]: HTMLSelectElement | null;
 	public declare [PropertySymbol.mutationListeners]: IMutationListener[];
@@ -459,10 +496,36 @@ export default class Node extends EventTarget {
 	/**
 	 * Node name.
 	 *
+	 * Returns the name of the node based on its type, so that this getter also works when
+	 * invoked directly on a subclass instance (e.g. via
+	 * `Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get.call(element)`), as
+	 * security libraries such as DOMPurify do to avoid clobbered properties.
+	 *
 	 * @returns Node name.
 	 */
 	public get nodeName(): string {
-		return '';
+		switch (this[PropertySymbol.nodeType]) {
+			case NodeTypeEnum.elementNode:
+				return (<Element>(<unknown>this))[PropertySymbol.tagName]!;
+			case NodeTypeEnum.attributeNode:
+				return (<Attr>(<unknown>this)).name;
+			case NodeTypeEnum.textNode:
+				return '#text';
+			case NodeTypeEnum.cdataSectionNode:
+				return '#cdata-section';
+			case NodeTypeEnum.processingInstructionNode:
+				return (<ProcessingInstruction>(<unknown>this)).target;
+			case NodeTypeEnum.commentNode:
+				return '#comment';
+			case NodeTypeEnum.documentNode:
+				return '#document';
+			case NodeTypeEnum.documentTypeNode:
+				return (<DocumentType>(<unknown>this)).name;
+			case NodeTypeEnum.documentFragmentNode:
+				return '#document-fragment';
+			default:
+				return '';
+		}
 	}
 
 	/**
@@ -524,16 +587,16 @@ export default class Node extends EventTarget {
 	}
 
 	/**
-	 * Returns parent element.
+	 * Returns parent HTMLElement.
 	 *
-	 * @returns Element.
+	 * @returns HTMLElement.
 	 */
-	public get parentElement(): Element | null {
+	public get parentElement(): HTMLElement | null {
 		let parent = this[PropertySymbol.parentNode];
 		while (parent && parent[PropertySymbol.nodeType] !== NodeTypeEnum.elementNode) {
 			parent = parent[PropertySymbol.parentNode];
 		}
-		return <Element>parent;
+		return <HTMLElement>parent;
 	}
 
 	/**
@@ -803,7 +866,8 @@ export default class Node extends EventTarget {
 		if (!disableValidations) {
 			if (node === self) {
 				throw new this[PropertySymbol.window].DOMException(
-					"Failed to execute 'appendChild' on 'Node': Not possible to append a node as a child of itself."
+					"Failed to execute 'appendChild' on 'Node': Not possible to append a node as a child of itself.",
+					DOMExceptionNameEnum.hierarchyRequestError
 				);
 			}
 
@@ -813,7 +877,7 @@ export default class Node extends EventTarget {
 			) {
 				throw new this[PropertySymbol.window].DOMException(
 					"Failed to execute 'appendChild' on 'Node': The new node is a parent of the node to insert to.",
-					DOMExceptionNameEnum.domException
+					DOMExceptionNameEnum.hierarchyRequestError
 				);
 			}
 		}
@@ -965,8 +1029,24 @@ export default class Node extends EventTarget {
 
 		if (index === -1) {
 			throw new this[PropertySymbol.window].DOMException(
-				`Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.`
+				`Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.`,
+				DOMExceptionNameEnum.notFoundError
 			);
+		}
+
+		const nodeIterators = (node[PropertySymbol.ownerDocument] || <Document>node)[
+			PropertySymbol.nodeIterators
+		];
+
+		if (nodeIterators !== null && nodeIterators.size) {
+			for (const nodeIteratorRef of nodeIterators) {
+				const nodeIterator = nodeIteratorRef.deref();
+				if (nodeIterator) {
+					nodeIterator[PropertySymbol.preRemovingSteps](node);
+				} else {
+					nodeIterators.delete(nodeIteratorRef);
+				}
+			}
 		}
 
 		const mutationListeners = this[PropertySymbol.mutationListeners];
@@ -1057,14 +1137,15 @@ export default class Node extends EventTarget {
 		if (!disableValidations) {
 			if (newNode === self) {
 				throw new this[PropertySymbol.window].DOMException(
-					"Failed to execute 'insertBefore' on 'Node': Not possible to insert a node as a child of itself."
+					"Failed to execute 'insertBefore' on 'Node': Not possible to insert a node as a child of itself.",
+					DOMExceptionNameEnum.hierarchyRequestError
 				);
 			}
 
 			if (NodeUtility.isInclusiveAncestor(newNode, self, true)) {
 				throw new this[PropertySymbol.window].DOMException(
 					"Failed to execute 'insertBefore' on 'Node': The new node is a parent of the node to insert to.",
-					DOMExceptionNameEnum.domException
+					DOMExceptionNameEnum.hierarchyRequestError
 				);
 			}
 		}
@@ -1091,7 +1172,8 @@ export default class Node extends EventTarget {
 		// We need to check if the referenceNode is a child of this node before removing it from its parent, as the parent may be the same node and the index would be wrong.
 		if (!nodeArray.includes(referenceNode)) {
 			throw new this[PropertySymbol.window].DOMException(
-				"Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node."
+				"Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
+				DOMExceptionNameEnum.notFoundError
 			);
 		}
 
@@ -1167,8 +1249,43 @@ export default class Node extends EventTarget {
 	 * @returns Replaced node.
 	 */
 	public [PropertySymbol.replaceChild](newChild: Node, oldChild: Node): Node {
-		this.insertBefore(newChild, oldChild);
-		this.removeChild(oldChild);
+		if (newChild[PropertySymbol.proxy]) {
+			newChild = newChild[PropertySymbol.proxy];
+		}
+
+		if (oldChild[PropertySymbol.proxy]) {
+			oldChild = oldChild[PropertySymbol.proxy];
+		}
+
+		const self = this[PropertySymbol.proxy] || this;
+
+		// Everything that can fail is checked before the tree changes, as in "ensure pre-replace
+		// validity", so that a failed replace leaves the old child where it was.
+		if (NodeUtility.isInclusiveAncestor(newChild, self, true)) {
+			throw new this[PropertySymbol.window].DOMException(
+				"Failed to execute 'replaceChild' on 'Node': The new child element contains the parent.",
+				DOMExceptionNameEnum.hierarchyRequestError
+			);
+		}
+
+		if (oldChild[PropertySymbol.parentNode] !== self) {
+			throw new this[PropertySymbol.window].DOMException(
+				"Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.",
+				DOMExceptionNameEnum.notFoundError
+			);
+		}
+
+		// The old child is removed before the new one is inserted, as "replace a child with node
+		// within parent" does. Inserting first makes the tree hold both at once, which fails the
+		// checks that only allow a single element on a document.
+		let referenceChild = oldChild.nextSibling;
+
+		if (referenceChild === newChild) {
+			referenceChild = newChild.nextSibling;
+		}
+
+		this[PropertySymbol.removeChild](oldChild);
+		this[PropertySymbol.insertBefore](newChild, referenceChild, true);
 
 		return oldChild;
 	}
@@ -1402,6 +1519,18 @@ export default class Node extends EventTarget {
 			}
 			affectsCache.length = 0;
 		}
+
+		// Selectors with a sibling combinator ("+" or "~") make the computed style of an element depend on its previous siblings.
+		if (
+			isConnected &&
+			this[PropertySymbol.nodeType] === NodeTypeEnum.elementNode &&
+			this[PropertySymbol.parentNode] !== null &&
+			this[PropertySymbol.ownerDocument][PropertySymbol.computedStyleDependsOnSiblings]
+		) {
+			clearComputedStyleCacheOfFollowingSiblings(
+				<Element>(<unknown>(this[PropertySymbol.proxy] || this))
+			);
+		}
 	}
 
 	/**
@@ -1426,6 +1555,24 @@ export default class Node extends EventTarget {
 		const parentOwnerDocument = parent[PropertySymbol.ownerDocument] || <Document>parent;
 		let ownerDocChanged = false;
 		if (this[PropertySymbol.ownerDocument] !== parentOwnerDocument) {
+			const previousOwnerDocument = this[PropertySymbol.ownerDocument];
+			const nodeIterators = previousOwnerDocument
+				? previousOwnerDocument[PropertySymbol.nodeIterators]
+				: null;
+
+			// Node iterators are registered with the document of their root, so they have to follow the root when it is moved to another document.
+			if (nodeIterators !== null && nodeIterators.size) {
+				for (const nodeIteratorRef of nodeIterators) {
+					const nodeIterator = nodeIteratorRef.deref();
+					if (!nodeIterator) {
+						nodeIterators.delete(nodeIteratorRef);
+					} else if (nodeIterator.root === (this[PropertySymbol.proxy] || this)) {
+						nodeIterators.delete(nodeIteratorRef);
+						(parentOwnerDocument[PropertySymbol.nodeIterators] ??= new Set()).add(nodeIteratorRef);
+					}
+				}
+			}
+
 			const newWindow = parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
 			this[PropertySymbol.ownerDocument] = parentOwnerDocument;
 			if (this[PropertySymbol.window] !== newWindow) {

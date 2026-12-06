@@ -67,6 +67,15 @@ describe('HTMLLabelElement', () => {
 			element.appendChild(input);
 			expect(element.control).toBe(null);
 		});
+
+		it('Returns null if no element has the id in the "for" attribute.', () => {
+			const input = document.createElement('input');
+			input.id = 'name';
+			element.htmlFor = 'missing';
+			element.appendChild(input);
+			document.body.appendChild(element);
+			expect(element.control).toBe(null);
+		});
 	});
 
 	describe('get form()', () => {
@@ -121,6 +130,26 @@ describe('HTMLLabelElement', () => {
 			expect(input.checked).toBe(true);
 			expect(labelClickCount).toBe(2);
 			expect(inputClickCount).toBe(1);
+		});
+
+		it("Doesn't dispatch a click event on the control element if it is disabled.", () => {
+			const input = <HTMLInputElement>document.createElement('input');
+			const span = document.createElement('span');
+
+			input.type = 'checkbox';
+			input.disabled = true;
+
+			span.appendChild(input);
+			element.appendChild(span);
+
+			let inputClickCount = 0;
+
+			input.addEventListener('click', () => inputClickCount++);
+
+			element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+			expect(inputClickCount).toBe(0);
+			expect(input.checked).toBe(false);
 		});
 
 		it('Supports MouseEvent.', () => {
@@ -210,6 +239,80 @@ describe('HTMLLabelElement', () => {
 			expect(div.querySelector('input')?.checked).toBe(true);
 		});
 
+		it("Doesn't click the control when clicking other interactive content inside the label.", () => {
+			const div = document.createElement('div');
+			div.innerHTML = `
+                <label>
+                  <input type="checkbox">
+                  <span>Description</span>
+                  <button type="button"><span>Help</span></button>
+                  <a href="#help">More</a>
+                </label>
+            `;
+			document.body.appendChild(div);
+
+			const input = <HTMLInputElement>div.querySelector('input');
+			let inputClickCount = 0;
+
+			input.addEventListener('click', () => inputClickCount++);
+
+			div.querySelector('button')!.click();
+			(<HTMLElement>div.querySelector('button span')).click();
+			div.querySelector('a')!.click();
+
+			expect(inputClickCount).toBe(0);
+			expect(input.checked).toBe(false);
+		});
+
+		it('Clicks the control when clicking non-interactive content inside the label.', () => {
+			const div = document.createElement('div');
+			div.innerHTML = `
+                <label>
+                  <input type="checkbox">
+                  <a>Description</a>
+                  <input type="hidden">
+                </label>
+            `;
+			document.body.appendChild(div);
+
+			const input = <HTMLInputElement>div.querySelector('input[type="checkbox"]');
+
+			(<HTMLElement>div.querySelector('a')).click();
+			expect(input.checked).toBe(true);
+
+			(<HTMLElement>div.querySelector('input[type="hidden"]')).click();
+			expect(input.checked).toBe(false);
+		});
+
+		it('Clicks a button control once when its click handler clicks another input inside the label.', () => {
+			const div = document.createElement('div');
+			div.innerHTML = `
+                <label>
+                  <button type="button" role="checkbox"></button>
+                  <input type="checkbox" aria-hidden="true" tabindex="-1">
+                  <span>Description</span>
+                </label>
+            `;
+			document.body.appendChild(div);
+
+			const button = <HTMLElement>div.querySelector('button');
+			const input = <HTMLInputElement>div.querySelector('input');
+			let buttonClickCount = 0;
+
+			button.addEventListener('click', () => {
+				buttonClickCount++;
+				input.click();
+			});
+
+			button.click();
+			expect(buttonClickCount).toBe(1);
+			expect(input.checked).toBe(true);
+
+			(<HTMLElement>div.querySelector('span')).click();
+			expect(buttonClickCount).toBe(2);
+			expect(input.checked).toBe(false);
+		});
+
 		describe('get labels()', () => {
 			it('Does not duplicate entries on repeated reads.', () => {
 				const input = document.createElement('input');
@@ -233,6 +336,48 @@ describe('HTMLLabelElement', () => {
 
 				expect(input.labels.length).toBe(1);
 				expect(input.labels[0] === label).toBe(true);
+			});
+
+			it("Doesn't return an enclosing label that labels another element.", () => {
+				document.body.innerHTML =
+					'<label>Website <input type="text"> <button type="button">Use</button></label>';
+				const label = document.querySelector('label');
+
+				expect(document.querySelector('button').labels.length).toBe(0);
+				expect(document.querySelector('input').labels.length).toBe(1);
+				expect(document.querySelector('input').labels[0] === label).toBe(true);
+			});
+
+			it('Doesn\'t return an enclosing label with a "for" attribute pointing to another element.', () => {
+				document.body.innerHTML =
+					'<input id="email"><label for="email">Email <button type="button">Clear</button></label>';
+				const label = document.querySelector('label');
+
+				expect(document.querySelector('button').labels.length).toBe(0);
+				expect(document.querySelector('input').labels.length).toBe(1);
+				expect(document.querySelector('input').labels[0] === label).toBe(true);
+			});
+
+			it('Doesn\'t return an enclosing label with a "for" attribute matching no element.', () => {
+				document.body.innerHTML = '<label for="missing">Name <input id="name"></label>';
+
+				expect(document.querySelector('input').labels.length).toBe(0);
+			});
+
+			it('Returns an enclosing label with a "for" attribute pointing to the element once.', () => {
+				document.body.innerHTML = '<label for="name">Name <input id="name"></label>';
+				const label = document.querySelector('label');
+
+				expect(document.querySelector('input').labels.length).toBe(1);
+				expect(document.querySelector('input').labels[0] === label).toBe(true);
+			});
+
+			it('Returns the enclosing label of a select element.', () => {
+				document.body.innerHTML = '<label>Pick <select></select></label>';
+				const label = document.querySelector('label');
+
+				expect(document.querySelector('select').labels.length).toBe(1);
+				expect(document.querySelector('select').labels[0] === label).toBe(true);
 			});
 		});
 	});

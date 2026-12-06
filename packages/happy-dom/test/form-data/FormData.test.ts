@@ -1,5 +1,7 @@
 import Window from '../../src/window/Window.js';
 import type Document from '../../src/nodes/document/Document.js';
+import type HTMLSelectElement from '../../src/nodes/html-select-element/HTMLSelectElement.js';
+import type HTMLOptionElement from '../../src/nodes/html-option-element/HTMLOptionElement.js';
 import File from '../../src/file/File.js';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import Blob from '../../src/file/Blob.js';
@@ -108,6 +110,51 @@ describe('FormData', () => {
 			expect(formData.get('button2')).toBe(null);
 			expect(formData.get('button3')).toBe(null);
 			expect(formData.get('button4')).toBe(null);
+		});
+
+		it('Sends one entry per selected option for a <select multiple>.', () => {
+			const form = document.createElement('form');
+			const select = <HTMLSelectElement>document.createElement('select');
+			const optionA = <HTMLOptionElement>document.createElement('option');
+			const optionB = <HTMLOptionElement>document.createElement('option');
+			const optionC = <HTMLOptionElement>document.createElement('option');
+
+			select.name = 's';
+			select.multiple = true;
+			optionA.value = 'a';
+			optionA.selected = true;
+			optionB.value = 'b';
+			optionB.selected = true;
+			optionC.value = 'c';
+
+			select.appendChild(optionA);
+			select.appendChild(optionB);
+			select.appendChild(optionC);
+			form.appendChild(select);
+
+			const formData = new window.FormData(form);
+
+			expect(formData.getAll('s')).toEqual(['a', 'b']);
+		});
+
+		it('Sends only the selected value for a <select> without "multiple".', () => {
+			const form = document.createElement('form');
+			const select = <HTMLSelectElement>document.createElement('select');
+			const optionA = <HTMLOptionElement>document.createElement('option');
+			const optionB = <HTMLOptionElement>document.createElement('option');
+
+			select.name = 's';
+			optionA.value = 'a';
+			optionB.value = 'b';
+			optionB.selected = true;
+
+			select.appendChild(optionA);
+			select.appendChild(optionB);
+			form.appendChild(select);
+
+			const formData = new window.FormData(form);
+
+			expect(formData.getAll('s')).toEqual(['b']);
 		});
 
 		it('Supports sending in an HTMLFormElement and a submitter to the constructor.', () => {
@@ -307,6 +354,160 @@ describe('FormData', () => {
 			expect(formData.getAll('radioInput')).toEqual([]);
 			expect(formData.getAll('checkboxInput')).toEqual([]);
 		});
+
+		it('Supports disabled select and textarea elements.', () => {
+			const form = document.createElement('form');
+
+			const disabledSelect = document.createElement('select');
+			const disabledSelectOption = document.createElement('option');
+			const disabledTextarea = document.createElement('textarea');
+			const select = document.createElement('select');
+			const selectOption = document.createElement('option');
+			const textarea = document.createElement('textarea');
+
+			disabledSelect.name = 'disabledSelect';
+			disabledSelect.disabled = true;
+			disabledSelectOption.value = 'disabled select value';
+			disabledSelect.appendChild(disabledSelectOption);
+
+			disabledTextarea.name = 'disabledTextarea';
+			disabledTextarea.value = 'disabled textarea value';
+			disabledTextarea.disabled = true;
+
+			select.name = 'select';
+			selectOption.value = 'select value';
+			select.appendChild(selectOption);
+
+			textarea.name = 'textarea';
+			textarea.value = 'textarea value';
+
+			form.appendChild(disabledSelect);
+			form.appendChild(disabledTextarea);
+			form.appendChild(select);
+			form.appendChild(textarea);
+
+			const formData = new window.FormData(form);
+
+			expect(formData.get('disabledSelect')).toBe(null);
+			expect(formData.get('disabledTextarea')).toBe(null);
+			expect(formData.get('select')).toBe('select value');
+			expect(formData.get('textarea')).toBe('textarea value');
+			expect([...formData.keys()]).toEqual(['select', 'textarea']);
+		});
+
+		it('Supports disabled submitters.', () => {
+			const form = document.createElement('form');
+			const textInput = document.createElement('input');
+			const button = document.createElement('button');
+			const inputButton = document.createElement('input');
+
+			textInput.type = 'text';
+			textInput.name = 'textInput';
+			textInput.value = 'text value';
+
+			button.type = 'submit';
+			button.name = 'button';
+			button.value = 'button value';
+			button.disabled = true;
+
+			inputButton.type = 'submit';
+			inputButton.name = 'inputButton';
+			inputButton.value = 'input button value';
+			inputButton.disabled = true;
+
+			form.appendChild(textInput);
+			form.appendChild(button);
+			form.appendChild(inputButton);
+
+			expect([...new window.FormData(form, button).entries()]).toEqual([
+				['textInput', 'text value']
+			]);
+			expect([...new window.FormData(form, inputButton).entries()]).toEqual([
+				['textInput', 'text value']
+			]);
+		});
+
+		it('Supports a form-associated custom element that called setFormValue().', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends window.HTMLElement {
+				public static formAssociated = true;
+				private internals = this.attachInternals();
+
+				public setValue(value: string): void {
+					this.internals.setFormValue(value);
+				}
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element', FormAssociatedElement);
+
+			const form = document.createElement('form');
+			const customElement = <FormAssociatedElement>(
+				document.createElement('form-associated-element')
+			);
+			customElement.setAttribute('name', 'customElement');
+			customElement.setValue('custom value');
+
+			form.appendChild(customElement);
+
+			const formData = new window.FormData(form);
+
+			expect(formData.get('customElement')).toBe('custom value');
+		});
+
+		it('Omits a form-associated custom element whose value was reset to null via setFormValue().', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends window.HTMLElement {
+				public static formAssociated = true;
+				private internals = this.attachInternals();
+
+				public setValue(value: string | null): void {
+					this.internals.setFormValue(value);
+				}
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element', FormAssociatedElement);
+
+			const form = document.createElement('form');
+			const customElement = <FormAssociatedElement>(
+				document.createElement('form-associated-element')
+			);
+			customElement.setAttribute('name', 'customElement');
+			customElement.setValue('custom value');
+			customElement.setValue(null);
+
+			form.appendChild(customElement);
+
+			expect(new window.FormData(form).has('customElement')).toBe(false);
+		});
+
+		it('Omits a disabled form-associated custom element.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends window.HTMLElement {
+				public static formAssociated = true;
+				private internals = this.attachInternals();
+
+				public setValue(value: string): void {
+					this.internals.setFormValue(value);
+				}
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element', FormAssociatedElement);
+
+			const form = document.createElement('form');
+			const customElement = <FormAssociatedElement>(
+				document.createElement('form-associated-element')
+			);
+			customElement.setAttribute('name', 'customElement');
+			customElement.setAttribute('disabled', '');
+			customElement.setValue('custom value');
+
+			form.appendChild(customElement);
+
+			expect(new window.FormData(form).has('customElement')).toBe(false);
+		});
 	});
 
 	describe('forEach()', () => {
@@ -346,6 +547,29 @@ describe('FormData', () => {
 			expect(formData.getAll('key1')).toEqual(['value1', 'value2']);
 			expect(formData.getAll('key2')).toEqual([new File([], 'blob')]);
 			expect(formData.getAll('key3')).toEqual([file]);
+		});
+
+		it('Uses the filename when appending a Blob or a File.', async () => {
+			const formData = new window.FormData();
+			const blob = new Blob(['blobContent'], { type: 'image/png' });
+			const file = new File(['fileContent'], 'original.txt', { type: 'text/plain' });
+
+			formData.append('key1', blob, 'picture.png');
+			formData.append('key2', file, 'renamed.txt');
+			formData.append('key3', blob, '');
+
+			const value1 = <File>formData.get('key1');
+			const value2 = <File>formData.get('key2');
+			const value3 = <File>formData.get('key3');
+
+			expect(value1).toBeInstanceOf(File);
+			expect(value1.name).toBe('picture.png');
+			expect(value1.type).toBe('image/png');
+			expect(await value1.text()).toBe('blobContent');
+			expect(value2.name).toBe('renamed.txt');
+			expect(value2.type).toBe('text/plain');
+			expect(await value2.text()).toBe('fileContent');
+			expect(value3.name).toBe('');
 		});
 
 		it('Throws an error if a filename is provided and the value is not an instance of a Blob.', () => {
@@ -426,6 +650,41 @@ describe('FormData', () => {
 
 			expect(formData.getAll('key1')).toEqual(['value2']);
 			expect(formData.getAll('key2')).toEqual(['value3']);
+		});
+
+		it('Removes entries added after the first one with the same key.', () => {
+			const formData = new window.FormData();
+
+			formData.append('key1', 'value1');
+			formData.append('key1', 'value2');
+			formData.append('key1', 'value3');
+			formData.append('key2', 'value4');
+
+			formData.set('key1', 'value5');
+
+			expect(formData.getAll('key1')).toEqual(['value5']);
+			expect(formData.getAll('key2')).toEqual(['value4']);
+		});
+
+		it('Uses the filename when setting a Blob or a File.', async () => {
+			const formData = new window.FormData();
+			const blob = new Blob(['blobContent'], { type: 'image/png' });
+			const file = new File(['fileContent'], 'original.txt', { type: 'text/plain' });
+
+			formData.set('key1', blob, 'picture.png');
+			formData.set('key2', file, 'renamed.txt');
+			formData.set('key3', 'value');
+			formData.set('key3', blob, 'replaced.png');
+
+			const value1 = <File>formData.get('key1');
+			const value2 = <File>formData.get('key2');
+			const value3 = <File>formData.get('key3');
+
+			expect(value1.name).toBe('picture.png');
+			expect(await value1.text()).toBe('blobContent');
+			expect(value2.name).toBe('renamed.txt');
+			expect(await value2.text()).toBe('fileContent');
+			expect(value3.name).toBe('replaced.png');
 		});
 	});
 

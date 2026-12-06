@@ -1,5 +1,6 @@
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import CSSParser from './utilities/CSSRuleParser.js';
+import CSSRuleList from './CSSRuleList.js';
 import type CSSRule from './CSSRule.js';
 import type MediaList from './MediaList.js';
 import type BrowserWindow from '../window/BrowserWindow.js';
@@ -15,7 +16,7 @@ export default class CSSStyleSheet {
 	// Injected by WindowContextClassExtender
 	protected declare [PropertySymbol.window]: BrowserWindow;
 
-	public readonly cssRules: CSSRule[] = [];
+	public readonly cssRules: CSSRuleList;
 	public [PropertySymbol.ruleIndex]: any = null;
 
 	// TODO: MediaList is not fully implemented.
@@ -23,6 +24,7 @@ export default class CSSStyleSheet {
 	public title: string;
 	public alternate: boolean;
 	public disabled: boolean;
+	public href: string | null;
 	#currentText: string | null = null;
 
 	/**
@@ -33,17 +35,21 @@ export default class CSSStyleSheet {
 	 * @param [options.title] Title.
 	 * @param [options.alternate] Alternate.
 	 * @param [options.disabled] Disabled.
+	 * @param [options.href] Href.
 	 */
 	constructor(options?: {
 		media?: MediaList | string;
 		title?: string;
 		alternate?: boolean;
 		disabled?: boolean;
+		href?: string;
 	}) {
 		this.media = options && options.media ? options.media : '';
 		this.title = options && options.title ? options.title : '';
 		this.alternate = options && options.alternate ? options.alternate : false;
 		this.disabled = options && options.disabled ? options.disabled : false;
+		this.href = options && options.href ? options.href : null;
+		this.cssRules = new CSSRuleList();
 	}
 
 	/**

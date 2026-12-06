@@ -15,12 +15,15 @@ import Path from 'path';
 import { URLSearchParams } from 'url';
 import '../types.d.js';
 import { ReadableStream } from 'stream/web';
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import FetchHTTPSCertificate from '../../src/fetch/certificate/FetchHTTPSCertificate.js';
 import * as PropertySymbol from '../../src/PropertySymbol.js';
 import { fail } from 'assert';
 import Browser from '../../src/browser/Browser.js';
 import CookieSameSiteEnum from '../../src/cookie/enums/CookieSameSiteEnum.js';
+import type IRequestInit from '../../src/fetch/types/IRequestInit.js';
+import Fetch from '../../src/fetch/Fetch.js';
+import WindowBrowserContext from '../../src/window/WindowBrowserContext.js';
 
 const LAST_CHUNK = Buffer.from('0\r\n\r\n');
 
@@ -44,12 +47,15 @@ interface IMockNetwork {
 }
 
 describe('Fetch', () => {
+	let dateNow: number;
+
 	function mockNetwork(
 		schema: 'http' | 'https',
 		specification?: {
 			responseText?: string | string[];
 			responseProperties?: Record<string, unknown>;
 			beforeResponse?: IBeforeResponse;
+			onDestroy?: () => void;
 		}
 	): IMockNetwork {
 		const requestHistory: IRequestHistoryEntry[] = [];
@@ -84,7 +90,9 @@ describe('Fetch', () => {
 						}
 					},
 					setTimeout: () => {},
-					destroy: () => {}
+					destroy: () => {
+						specification?.onDestroy?.();
+					}
 				};
 			}
 		});
@@ -95,12 +103,33 @@ describe('Fetch', () => {
 		};
 	}
 
+	beforeEach(() => {
+		// Mock the clock so cache-expiry tests are deterministic instead of racing real time.
+		dateNow = Date.now();
+		vi.spyOn(Date, 'now').mockImplementation(() => dateNow);
+	});
+
 	afterEach(() => {
 		resetMockedModules();
 		vi.restoreAllMocks();
 	});
 
 	describe('send()', () => {
+		it('Excludes the fragment from a data URL response body.', async () => {
+			const window = new Window({ url: 'https://example.com/' });
+			const response = await window.fetch('data:text/plain,Hello%23World#fragment');
+
+			expect(await response.text()).toBe('Hello#World');
+			expect(response.headers.get('Content-Type')).toBe('text/plain');
+		});
+
+		it('Excludes the fragment before decoding a base64 data URL.', async () => {
+			const window = new Window({ url: 'https://example.com/' });
+			const response = await window.fetch('data:text/plain;base64,SGVsbG8=#fragment');
+
+			expect(await response.text()).toBe('Hello');
+		});
+
 		it('Rejects attacker response cookies scoped to the victim before a subsequent fetch.', async () => {
 			const browser = new Browser();
 			const page = await browser.newPage();
@@ -157,6 +186,51 @@ describe('Fetch', () => {
 			}
 		);
 
+		it('Reports request body progress in chunks and signals the end of the upload.', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const body = 'x'.repeat(65536 * 2 + 1);
+			const progress: number[] = [];
+			let requestEnd = 0;
+
+			mockModule('https', {
+				request: () => {
+					const nodeRequest = new Stream.Writable({
+						write(_chunk, _encoding, callback) {
+							callback();
+						}
+					});
+					(<ClientRequest>nodeRequest).setTimeout = () => nodeRequest;
+
+					nodeRequest.on('finish', () => {
+						const response = <HTTP.IncomingMessage>Stream.Readable.from([]);
+						response.statusCode = 200;
+						response.statusMessage = 'OK';
+						response.headers = {};
+						response.rawHeaders = [];
+						nodeRequest.emit('response', response);
+					});
+
+					return nodeRequest;
+				}
+			});
+
+			const fetch = new Fetch({
+				browserFrame: new WindowBrowserContext(window).getBrowserFrame()!,
+				window,
+				url: '/upload',
+				init: { method: 'POST', body },
+				onRequestProgress: (transmitted) => progress.push(transmitted),
+				onRequestEnd: (transmitted) => {
+					requestEnd = transmitted;
+				}
+			});
+
+			await fetch.send();
+
+			expect(progress).toEqual([65536, 65536 * 2, body.length]);
+			expect(requestEnd).toBe(body.length);
+		});
+
 		it('Rejects with error if url is protocol relative.', async () => {
 			const window = new Window();
 			const url = '//example.com/';
@@ -165,7 +239,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url);
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -184,7 +258,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url);
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -203,7 +277,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url);
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -258,7 +332,7 @@ describe('Fetch', () => {
 			expect(response.body instanceof ReadableStream).toBe(true);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: Record<string, string> = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
@@ -323,7 +397,7 @@ describe('Fetch', () => {
 			expect(response.body instanceof ReadableStream).toBe(true);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: Record<string, string> = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
@@ -389,7 +463,7 @@ describe('Fetch', () => {
 			expect(response.body instanceof ReadableStream).toBe(true);
 			expect(response.headers instanceof Headers).toBe(true);
 
-			const headers = {};
+			const headers: Record<string, string> = {};
 			for (const [key, value] of response.headers) {
 				headers[key] = value;
 			}
@@ -603,6 +677,228 @@ describe('Fetch', () => {
 			]);
 		});
 
+		it('Caches the preflight response so that only one preflight request is sent for multiple cross-origin requests.', async () => {
+			const originURL = 'http://localhost:8080';
+			const window = new Window({ url: originURL });
+			const url = 'http://other.origin.com/some/path';
+
+			const network = mockNetwork('http', {
+				beforeResponse({ request, response }) {
+					response.rawHeaders =
+						request.options.method === 'OPTIONS'
+							? [
+									'Access-Control-Allow-Origin',
+									'*',
+									'Access-Control-Allow-Methods',
+									'POST',
+									'Access-Control-Allow-Headers',
+									'content-type',
+									'Access-Control-Max-Age',
+									'600'
+								]
+							: [];
+				}
+			});
+
+			for (let i = 0; i < 2; i++) {
+				await window.fetch(url, {
+					method: 'POST',
+					body: '{"foo": "bar"}',
+					headers: {
+						'Content-Type': 'application/json'
+					}
+				});
+			}
+
+			expect(network.requestHistory.map((entry) => entry.options.method)).toEqual([
+				'OPTIONS',
+				'POST',
+				'POST'
+			]);
+		});
+
+		it.each<{
+			description: string;
+			init: IRequestInit;
+			method: string;
+		}>([
+			{ description: 'GET', init: {}, method: 'GET' },
+			{ description: 'HEAD', init: { method: 'HEAD' }, method: 'HEAD' },
+			{
+				description: 'text/plain POST',
+				init: { method: 'POST', body: 'Hello world' },
+				method: 'POST'
+			},
+			{
+				description: 'application/x-www-form-urlencoded POST',
+				init: {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: 'name=Happy+DOM'
+				},
+				method: 'POST'
+			},
+			{
+				description: 'multipart/form-data POST',
+				init: {
+					method: 'POST',
+					headers: { 'Content-Type': 'multipart/form-data; boundary=boundary' },
+					body: '--boundary--'
+				},
+				method: 'POST'
+			}
+		])('Does not preflight a cross-origin simple $description request.', async (testCase) => {
+			const originURL = 'http://localhost:8080';
+			const window = new Window({ url: originURL });
+			const url = 'http://other.origin.com/some/path';
+			const network = mockNetwork('http', {
+				beforeResponse({ response }) {
+					response.rawHeaders = ['Access-Control-Allow-Origin', '*'];
+				}
+			});
+
+			await window.fetch(url, testCase.init);
+
+			expect(network.requestHistory.map((request) => request.options.method)).toEqual([
+				testCase.method
+			]);
+		});
+
+		it('Rejects a cross-origin simple GET response without Access-Control-Allow-Origin.', async () => {
+			const window = new Window({ url: 'http://localhost:8080' });
+			const url = 'http://other.origin.com/some/path';
+			const network = mockNetwork('http');
+
+			await expect(window.fetch(url)).rejects.toThrow('Cross-Origin Request Blocked');
+
+			expect(network.requestHistory.map((request) => request.options.method)).toEqual(['GET']);
+		});
+
+		it('Does not cache a rejected cross-origin simple GET response.', async () => {
+			const window = new Window({ url: 'http://localhost:8080' });
+			const url = 'http://other.origin.com/some/path';
+			let allowsOrigin = false;
+			const network = mockNetwork('http', {
+				beforeResponse({ response }) {
+					response.rawHeaders = [
+						'Cache-Control',
+						'max-age=600',
+						...(allowsOrigin ? ['Access-Control-Allow-Origin', '*'] : [])
+					];
+				}
+			});
+
+			await expect(window.fetch(url)).rejects.toThrow('Cross-Origin Request Blocked');
+
+			allowsOrigin = true;
+			await window.fetch(url);
+
+			expect(network.requestHistory.map((request) => request.options.method)).toEqual([
+				'GET',
+				'GET'
+			]);
+		});
+
+		it('Allows a cross-origin simple GET request that redirects to a same-origin URL.', async () => {
+			const originURL = 'http://localhost:8080';
+			const window = new Window({ url: originURL });
+			const url = 'http://other.origin.com/some/path';
+			const redirectURL = `${originURL}/redirected/path`;
+			const network = mockNetwork('http', {
+				beforeResponse({ request, response }) {
+					if (request.url === url) {
+						response.statusCode = 302;
+						response.rawHeaders = ['Location', redirectURL, 'Access-Control-Allow-Origin', '*'];
+					}
+				}
+			});
+
+			const response = await window.fetch(url);
+
+			expect(response.status).toBe(200);
+			expect(network.requestHistory.map((request) => request.url)).toEqual([url, redirectURL]);
+		});
+
+		it('Rejects a cross-origin simple GET request that redirects without Access-Control-Allow-Origin.', async () => {
+			const originURL = 'http://localhost:8080';
+			const window = new Window({ url: originURL });
+			const url = 'http://other.origin.com/some/path';
+			const redirectURL = 'http://other.origin.com/redirected/path';
+			const network = mockNetwork('http', {
+				beforeResponse({ request, response }) {
+					if (request.url === url) {
+						response.statusCode = 302;
+						response.rawHeaders = ['Location', redirectURL, 'Access-Control-Allow-Origin', '*'];
+					}
+				}
+			});
+
+			await expect(window.fetch(url)).rejects.toThrow('Cross-Origin Request Blocked');
+
+			expect(network.requestHistory.map((request) => request.url)).toEqual([url, redirectURL]);
+		});
+
+		it('Destroys the request when a cross-origin simple GET response is rejected.', async () => {
+			const window = new Window({ url: 'http://localhost:8080' });
+			const url = 'http://other.origin.com/some/path';
+			let destroyCount = 0;
+			mockNetwork('http', {
+				onDestroy() {
+					destroyCount++;
+				}
+			});
+
+			await expect(window.fetch(url)).rejects.toThrow('Cross-Origin Request Blocked');
+
+			expect(destroyCount).toBe(1);
+		});
+
+		it('Uses the origin of the document and not the location of the window for cross-origin requests.', async () => {
+			const browser = new Browser();
+			const page = await browser.newPage();
+			const browserFrame = page.mainFrame;
+			const window = browserFrame.window;
+			const originURL = 'https://localhost:8080';
+			const targetURL = 'https://other.origin.com/some/path';
+
+			browserFrame.url = originURL;
+
+			browserFrame.page.context.cookieContainer.addCookies([
+				{
+					key: 'key1',
+					originURL: new URL(targetURL),
+					value: 'value1',
+					domain: 'other.origin.com',
+					path: '/',
+					secure: true
+				}
+			]);
+
+			const network = mockNetwork('https');
+
+			// Scripts can access and overwrite the internal location of the window.
+			(<{ href: string }>window[PropertySymbol.location]) = { href: targetURL };
+
+			let error: Error | null = null;
+
+			try {
+				await window.fetch(targetURL);
+			} catch (e) {
+				error = <Error>e;
+			}
+
+			expect(error).toEqual(
+				new DOMException(
+					`Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at "${targetURL}".`,
+					DOMExceptionNameEnum.networkError
+				)
+			);
+			expect(network.requestHistory.length).toBe(1);
+			expect((<any>network.requestHistory[0].options.headers)['Origin']).toBe(originURL);
+			expect((<any>network.requestHistory[0].options.headers)['Referer']).toBe(originURL + '/');
+			expect((<any>network.requestHistory[0].options.headers)['Cookie']).toBeUndefined();
+		});
+
 		it('Allows cross-origin request if "Browser.settings.fetch.disableSameOriginPolicy" is set to "true".', async () => {
 			const originURL = 'http://localhost:8080';
 			const window = new Window({ url: originURL });
@@ -695,7 +991,10 @@ describe('Fetch', () => {
 					let writtenBodyData = '';
 
 					mockModule('https', {
-						request: (url, options) => {
+						request: (
+							url: string,
+							options: { method: string; headers: { [k: string]: string } }
+						) => {
 							requestArgs.push({ url, options });
 
 							const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -946,7 +1245,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url1, { method: 'GET' });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -960,7 +1259,7 @@ describe('Fetch', () => {
 			expect(tryCount).toBe(20 + 1);
 		});
 
-		it('Should support "manual" redirect mode.', async () => {
+		it('Should return an opaque-redirect response for "manual" redirect mode.', async () => {
 			const window = new Window({ url: 'https://localhost:8080/' });
 			const url = 'https://localhost:8080/test/';
 			const redirectURL = 'https://localhost:8080/redirect/';
@@ -975,11 +1274,18 @@ describe('Fetch', () => {
 
 			const response = await window.fetch(url, { method: 'GET', redirect: 'manual' });
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.statusText).toBe('');
+			expect(response.ok).toBe(false);
+			expect(response.redirected).toBe(false);
+			expect(response.url).toBe(url);
+			expect(response.headers.get('location')).toBe(null);
+			expect([...response.headers]).toEqual([]);
+			expect(response.body).toBe(null);
 		});
 
-		it('Should support "manual" redirect mode with broken location header.', async () => {
+		it('Should mask a broken location header in "manual" redirect mode.', async () => {
 			const window = new Window({ url: 'https://localhost:8080/' });
 			const url = 'https://localhost:8080/test/';
 			const redirectURL = '<>';
@@ -993,11 +1299,12 @@ describe('Fetch', () => {
 
 			const response = await window.fetch(url, { method: 'GET', redirect: 'manual' });
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.headers.get('location')).toBe(null);
 		});
 
-		it('Should support "manual" redirect mode to other host.', async () => {
+		it('Should return an opaque-redirect response for cross-host "manual" redirect mode.', async () => {
 			const window = new Window({ url: 'https://localhost:8080/' });
 			const url = 'https://localhost:8080/test/';
 			const redirectURL = 'https://example.com/redirect/';
@@ -1011,11 +1318,13 @@ describe('Fetch', () => {
 
 			const response = await window.fetch(url, { method: 'GET', redirect: 'manual' });
 
-			expect(response.status).toBe(301);
-			expect(response.headers.get('location')).toBe(redirectURL);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+			expect(response.url).toBe(url);
+			expect(response.headers.get('location')).toBe(null);
 		});
 
-		it('Should treat missing location header as a normal response (manual).', async () => {
+		it('Should return an opaque-redirect response for "manual" redirect mode even without a location header.', async () => {
 			const window = new Window({ url: 'https://localhost:8080/' });
 			const url = 'https://localhost:8080/test/';
 
@@ -1027,7 +1336,32 @@ describe('Fetch', () => {
 
 			const response = await window.fetch(url, { method: 'GET', redirect: 'manual' });
 
-			expect(response.status).toBe(301);
+			expect(response.type).toBe('opaqueredirect');
+			expect(response.status).toBe(0);
+		});
+
+		it('Should not cache an opaque-redirect response even when the redirect has cache headers (manual).', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const url = 'https://localhost:8080/test/';
+			const redirectURL = 'https://localhost:8080/redirect/';
+
+			const network = mockNetwork('https', {
+				responseProperties: {
+					statusCode: 301,
+					statusMessage: 'Moved Permanently',
+					rawHeaders: ['Location', redirectURL, 'Cache-Control', 'max-age=60']
+				}
+			});
+
+			const first = await window.fetch(url, { method: 'GET', redirect: 'manual' });
+			const second = await window.fetch(url, { method: 'GET', redirect: 'manual' });
+
+			expect(first.type).toBe('opaqueredirect');
+			expect(second.type).toBe('opaqueredirect');
+			expect(second.status).toBe(0);
+			// Both requests must reach the network; a cached opaque-redirect would
+			// have served the second request without a second network call.
+			expect(network.requestHistory.length).toBe(2);
 		});
 
 		it('Should support "error" redirect.', async () => {
@@ -1046,7 +1380,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url, { method: 'GET', redirect: 'error' });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1073,7 +1407,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url, { method: 'GET' });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1254,7 +1588,30 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url);
 			} catch (e) {
-				error = e;
+				error = <Error>e;
+			}
+
+			expect(error).toEqual(
+				new window.DOMException(
+					`Mixed Content: The page at '${originURL}' was loaded over HTTPS, but requested an insecure XMLHttpRequest endpoint '${url}'. This request has been blocked; the content must be served over HTTPS.`,
+					DOMExceptionNameEnum.securityError
+				)
+			);
+		});
+
+		it("Doesn't allow requests to HTTP from HTTPS (mixed content) when the location of the window has been overwritten.", async () => {
+			const originURL = 'https://localhost:8080/';
+			const window = new Window({ url: originURL });
+			const url = 'http://localhost:8080/some/path';
+			let error: Error | null = null;
+
+			// Scripts can access and overwrite the internal location of the window.
+			(<{ href: string }>window[PropertySymbol.location]) = { href: url };
+
+			try {
+				await window.fetch(url);
+			} catch (e) {
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1673,7 +2030,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url);
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1823,7 +2180,7 @@ describe('Fetch', () => {
 			try {
 				await response.text();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1880,7 +2237,7 @@ describe('Fetch', () => {
 			try {
 				await response.text();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -1898,7 +2255,7 @@ describe('Fetch', () => {
 			const chunks = ['chunk1'];
 
 			mockModule('https', {
-				request: (requestURL) => {
+				request: (requestURL: string) => {
 					let requestCloseListener: (() => void) | null = null;
 					let socketCloseListener: (() => void) | null = null;
 					let socketDataListener: ((chunk: Buffer) => void) | null = null;
@@ -2313,7 +2670,7 @@ describe('Fetch', () => {
 			try {
 				await response.text();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2350,7 +2707,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url, { method: 'GET', signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2379,7 +2736,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch('https://localhost:8080/test/', { signal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toBeInstanceOf(window.DOMException);
@@ -2399,7 +2756,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch('https://example.com', { signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toBe(1);
@@ -2420,7 +2777,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch('https://localhost:8080/test/', { signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toBe(1);
@@ -2433,7 +2790,7 @@ describe('Fetch', () => {
 			const url3 = 'https://localhost:8080/target/';
 
 			mockModule('https', {
-				request: (requestURL) => {
+				request: (requestURL: string) => {
 					return {
 						end: () => {},
 						on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
@@ -2473,7 +2830,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url1, { method: 'GET', signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2564,11 +2921,117 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url, { method: 'GET', signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 			expect(error).toEqual(
 				new window.DOMException('signal is aborted without reason', DOMExceptionNameEnum.abortError)
 			);
+		});
+
+		it('Rejects if the signal is aborted in the same tick as the fetch() call.', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const url = 'https://localhost:8080/test/';
+
+			mockNetwork('https', { responseText: 'ok' });
+
+			const abortController = new window.AbortController();
+			const promise = window.fetch(url, { method: 'GET', signal: abortController.signal });
+
+			abortController.abort();
+
+			let error: Error | null = null;
+			try {
+				await promise;
+			} catch (e) {
+				error = e;
+			}
+
+			expect(error).toEqual(
+				new window.DOMException('signal is aborted without reason', DOMExceptionNameEnum.abortError)
+			);
+		});
+
+		it('Rejects if the signal is aborted in a microtask after the fetch() call.', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const url = 'https://localhost:8080/test/';
+
+			mockNetwork('https', { responseText: 'ok' });
+
+			const abortController = new window.AbortController();
+			const promise = window.fetch(url, { method: 'GET', signal: abortController.signal });
+
+			queueMicrotask(() => abortController.abort('Some reason'));
+
+			let error: unknown = null;
+			try {
+				await promise;
+			} catch (e) {
+				error = e;
+			}
+
+			expect(error).toBe('Some reason');
+		});
+
+		it('Does not throw when the Node.js response stream ends after the response body has been cancelled.', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const url = 'https://localhost:8080/test/';
+			const nodeResponse = new Stream.PassThrough();
+			const listenerErrors: Error[] = [];
+			const emit = Stream.PassThrough.prototype.emit;
+
+			// Errors thrown by "data", "end" and "error" listeners are otherwise uncaught.
+			// The response body is a PassThrough that is piped from the Node.js response.
+			vi.spyOn(Stream.PassThrough.prototype, 'emit').mockImplementation(function (
+				this: Stream.PassThrough,
+				...args: Parameters<Stream.PassThrough['emit']>
+			): boolean {
+				try {
+					return emit.apply(this, args);
+				} catch (e) {
+					listenerErrors.push(e);
+					return false;
+				}
+			});
+
+			mockModule('https', {
+				request: () => {
+					return {
+						end: () => {},
+						on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
+							if (event === 'response') {
+								callback(
+									Object.assign(<HTTP.IncomingMessage>(<unknown>nodeResponse), {
+										statusCode: 200,
+										statusMessage: 'OK',
+										headers: {},
+										rawHeaders: []
+									})
+								);
+							}
+						},
+						setTimeout: () => {},
+						destroy: () => {}
+					};
+				}
+			});
+
+			const response = await window.fetch(url);
+			const reader = response.body!.getReader();
+
+			nodeResponse.write(Buffer.from('chunk1'));
+
+			const { value } = await reader.read();
+
+			expect(Buffer.from(value!).toString()).toBe('chunk1');
+
+			await reader.cancel();
+
+			nodeResponse.write(Buffer.from('chunk2'));
+			nodeResponse.end();
+
+			await new Promise((resolve) => setTimeout(resolve, 10));
+
+			expect(listenerErrors).toEqual([]);
 		});
 
 		it('Supports aborting the read of the response body using AbortController and AbortSignal when aborted before the reading has started.', async () => {
@@ -2611,7 +3074,7 @@ describe('Fetch', () => {
 			try {
 				await response.text();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2677,7 +3140,7 @@ describe('Fetch', () => {
 			try {
 				await response.text();
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2750,7 +3213,7 @@ describe('Fetch', () => {
 			try {
 				await window.fetch(url, { method: 'POST', body, signal: abortSignal });
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -2806,7 +3269,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -2882,7 +3345,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -2958,7 +3421,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3032,7 +3495,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3106,7 +3569,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3180,7 +3643,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3254,7 +3717,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3328,7 +3791,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3405,7 +3868,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3531,7 +3994,7 @@ describe('Fetch', () => {
 					})
 				});
 			} catch (e) {
-				error = e;
+				error = <Error>e;
 			}
 
 			expect(error).toEqual(
@@ -3559,7 +4022,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3640,7 +4103,7 @@ describe('Fetch', () => {
 			} | null = null;
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs = { url, options };
 
 					const request = <HTTP.ClientRequest>new Stream.Writable();
@@ -3818,12 +4281,12 @@ describe('Fetch', () => {
 			const response2 = await window.fetch(url);
 			const text2 = await response2.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3861,7 +4324,7 @@ describe('Fetch', () => {
 			}> = [];
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs.push({ url, options });
 
 					return {
@@ -3898,7 +4361,7 @@ describe('Fetch', () => {
 										'content-length',
 										String(responseText.length),
 										'cache-control',
-										'max-age=0.0001',
+										'max-age=0.01',
 										'last-modified',
 										'Mon, 11 Dec 2023 01:00:00 GMT'
 									];
@@ -3919,17 +4382,18 @@ describe('Fetch', () => {
 			});
 			const text1 = await response1.text();
 
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = await window.fetch(url);
 			const text2 = await response2.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -3943,7 +4407,7 @@ describe('Fetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT'
 			});
 
@@ -3956,8 +4420,8 @@ describe('Fetch', () => {
 			expect(headers2).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'Cache-Control': 'max-age=1',
-				'Last-Modified': 'Mon, 11 Dec 2023 02:00:00 GMT'
+				'cache-control': 'max-age=1',
+				'last-modified': 'Mon, 11 Dec 2023 02:00:00 GMT'
 			});
 
 			expect(requestArgs).toEqual([
@@ -4001,6 +4465,147 @@ describe('Fetch', () => {
 			]);
 		});
 
+		it('Keeps an already-expired "Last-Modified" response in the cache so the next request revalidates it with "If-Modified-Since" (no "ETag", no "max-age").', async () => {
+			const window = new Window({ url: 'https://localhost:8080/' });
+			const url = 'https://localhost:8080/some/path';
+			const responseText = 'some text';
+			const requestArgs: Array<{
+				url: string;
+				options: { method: string; headers: { [k: string]: string } };
+			}> = [];
+
+			mockModule('https', {
+				request: (url, options) => {
+					requestArgs.push({ url, options });
+
+					return {
+						end: () => {},
+						on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
+							if (event === 'response') {
+								if (options.headers['If-Modified-Since']) {
+									const response = <HTTP.IncomingMessage>Stream.Readable.from([]);
+
+									response.statusCode = 304;
+									response.statusMessage = 'Not Modified';
+									response.headers = {};
+									response.rawHeaders = ['last-modified', 'Mon, 11 Dec 2023 02:00:00 GMT'];
+
+									callback(response);
+								} else {
+									async function* generate(): AsyncGenerator<string> {
+										yield responseText;
+									}
+
+									const response = <HTTP.IncomingMessage>Stream.Readable.from(generate());
+
+									response.statusCode = 200;
+									response.statusMessage = 'OK';
+									response.headers = {};
+									// Already stale (Expires in the past) but revalidatable via Last-Modified, no ETag, no Cache-Control.
+									response.rawHeaders = [
+										'content-type',
+										'text/html',
+										'content-length',
+										String(responseText.length),
+										'last-modified',
+										'Mon, 11 Dec 2023 01:00:00 GMT',
+										'expires',
+										'Wed, 21 Oct 2015 07:28:00 GMT'
+									];
+
+									callback(response);
+								}
+							}
+						},
+						setTimeout: () => {}
+					};
+				}
+			});
+
+			await (await window.fetch(url)).text();
+
+			const response2 = await window.fetch(url);
+			await response2.text();
+
+			expect(requestArgs.length).toBe(2);
+			expect(requestArgs[1].options.headers['If-Modified-Since']).toBe(
+				'Mon, 11 Dec 2023 01:00:00 GMT'
+			);
+			expect(response2.status).toBe(200);
+			expect(response2.headers.get('Last-Modified')).toBe('Mon, 11 Dec 2023 02:00:00 GMT');
+		});
+
+		for (const clock of ['advancing', 'frozen']) {
+			it(`Revalidates cache with a "If-Modified-Since" request for a GET response with "Cache-Control" set to "max-age=0" when the clock is ${clock}.`, async () => {
+				const window = new Window({ url: 'https://localhost:8080/' });
+				const url = 'https://localhost:8080/some/path';
+				const responseText = 'some text';
+				const ifModifiedSince: Array<string | undefined> = [];
+				let now = Date.now();
+
+				// An advancing clock crosses a millisecond boundary while the response is cached, and a frozen clock makes the next request happen in the same millisecond.
+				vi.spyOn(Date, 'now').mockImplementation(() => (clock === 'advancing' ? now++ : now));
+
+				mockModule('https', {
+					request: (_url, options) => {
+						ifModifiedSince.push(options.headers['If-Modified-Since']);
+
+						return {
+							end: () => {},
+							on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
+								if (event === 'response') {
+									if (options.headers['If-Modified-Since']) {
+										const response = <HTTP.IncomingMessage>Stream.Readable.from([]);
+
+										response.statusCode = 304;
+										response.statusMessage = 'Not Modified';
+										response.headers = {};
+										response.rawHeaders = [];
+
+										callback(response);
+									} else {
+										async function* generate(): AsyncGenerator<string> {
+											yield responseText;
+										}
+
+										const response = <HTTP.IncomingMessage>Stream.Readable.from(generate());
+
+										response.statusCode = 200;
+										response.statusMessage = 'OK';
+										response.headers = {};
+										response.rawHeaders = [
+											'content-type',
+											'text/html',
+											'content-length',
+											String(responseText.length),
+											'cache-control',
+											'max-age=0',
+											'last-modified',
+											'Mon, 11 Dec 2023 01:00:00 GMT'
+										];
+
+										callback(response);
+									}
+								}
+							},
+							setTimeout: () => {}
+						};
+					}
+				});
+
+				const response1 = await window.fetch(url);
+				const text1 = await response1.text();
+
+				const response2 = await window.fetch(url);
+				const text2 = await response2.text();
+
+				expect(text1).toBe(responseText);
+				expect(response2.status).toBe(200);
+				expect(text2).toBe(responseText);
+				expect(ifModifiedSince).toEqual([undefined, 'Mon, 11 Dec 2023 01:00:00 GMT']);
+			});
+		}
+
 		it('Updates cache after a failed revalidation with a "If-Modified-Since" request for a GET response with "Cache-Control" set to a "max-age".', async () => {
 			const window = new Window({ url: 'https://localhost:8080/' });
 			const url = '/some/path';
@@ -4012,7 +4617,7 @@ describe('Fetch', () => {
 			}> = [];
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs.push({ url, options });
 
 					return {
@@ -4057,7 +4662,7 @@ describe('Fetch', () => {
 										'content-length',
 										String(responseText1.length),
 										'cache-control',
-										'max-age=0.0001',
+										'max-age=0.01',
 										'last-modified',
 										'Mon, 11 Dec 2023 01:00:00 GMT'
 									];
@@ -4078,7 +4683,8 @@ describe('Fetch', () => {
 			});
 			const text1 = await response1.text();
 
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = await window.fetch(url);
 			const text2 = await response2.text();
@@ -4086,17 +4692,17 @@ describe('Fetch', () => {
 			const response3 = await window.fetch(url);
 			const text3 = await response3.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
 
-			const headers3 = {};
+			const headers3: { [k: string]: string } = {};
 			for (const [key, value] of response3.headers) {
 				headers3[key] = value;
 			}
@@ -4110,7 +4716,7 @@ describe('Fetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText1.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT'
 			});
 
@@ -4188,7 +4794,7 @@ describe('Fetch', () => {
 			}> = [];
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs.push({ url, options });
 
 					return {
@@ -4225,7 +4831,7 @@ describe('Fetch', () => {
 										'content-length',
 										String(responseText.length),
 										'cache-control',
-										'max-age=0.0001',
+										'max-age=0.01',
 										'last-modified',
 										'Mon, 11 Dec 2023 01:00:00 GMT',
 										'etag',
@@ -4249,19 +4855,20 @@ describe('Fetch', () => {
 			});
 			const text1 = await response1.text();
 
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = await window.fetch(url, {
 				method: 'HEAD'
 			});
 			const text2 = await response2.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -4275,7 +4882,7 @@ describe('Fetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT',
 				etag: etag1
 			});
@@ -4289,9 +4896,9 @@ describe('Fetch', () => {
 			expect(headers2).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText.length),
-				'cache-control': `max-age=0.0001`,
-				'Last-Modified': 'Mon, 11 Dec 2023 02:00:00 GMT',
-				ETag: etag2
+				'cache-control': `max-age=0.01`,
+				'last-modified': 'Mon, 11 Dec 2023 02:00:00 GMT',
+				etag: etag2
 			});
 
 			expect(requestArgs).toEqual([
@@ -4348,7 +4955,7 @@ describe('Fetch', () => {
 			}> = [];
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs.push({ url, options });
 
 					return {
@@ -4395,7 +5002,7 @@ describe('Fetch', () => {
 										'content-length',
 										String(responseText1.length),
 										'cache-control',
-										'max-age=0.0001',
+										'max-age=0.01',
 										'last-modified',
 										'Mon, 11 Dec 2023 01:00:00 GMT',
 										'etag',
@@ -4418,17 +5025,18 @@ describe('Fetch', () => {
 			});
 			const text1 = await response1.text();
 
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			// Advance the mocked clock past the cached response's max-age so it becomes stale.
+			dateNow += 100;
 
 			const response2 = await window.fetch(url);
 			const text2 = await response2.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
@@ -4442,7 +5050,7 @@ describe('Fetch', () => {
 			expect(headers1).toEqual({
 				'content-type': 'text/html',
 				'content-length': String(responseText1.length),
-				'cache-control': `max-age=0.0001`,
+				'cache-control': `max-age=0.01`,
 				'last-modified': 'Mon, 11 Dec 2023 01:00:00 GMT',
 				etag: etag1
 			});
@@ -4513,7 +5121,7 @@ describe('Fetch', () => {
 			}> = [];
 
 			mockModule('https', {
-				request: (url, options) => {
+				request: (url: string, options: { method: string; headers: { [k: string]: string } }) => {
 					requestArgs.push({ url, options });
 
 					return {
@@ -4604,22 +5212,22 @@ describe('Fetch', () => {
 			});
 			const cachedText2 = await cachedResponse2.text();
 
-			const headers1 = {};
+			const headers1: { [k: string]: string } = {};
 			for (const [key, value] of response1.headers) {
 				headers1[key] = value;
 			}
 
-			const headers2 = {};
+			const headers2: { [k: string]: string } = {};
 			for (const [key, value] of response2.headers) {
 				headers2[key] = value;
 			}
 
-			const cachedHeaders1 = {};
+			const cachedHeaders1: { [k: string]: string } = {};
 			for (const [key, value] of cachedResponse1.headers) {
 				cachedHeaders1[key] = value;
 			}
 
-			const cachedHeaders2 = {};
+			const cachedHeaders2: { [k: string]: string } = {};
 			for (const [key, value] of cachedResponse2.headers) {
 				cachedHeaders2[key] = value;
 			}
@@ -4776,6 +5384,26 @@ describe('Fetch', () => {
 				`GET http://localhost:8080/404/ 404 (Not Found)\n`
 			);
 			expect(await response6.text()).toBe('404 not found');
+		});
+
+		it('Accepts status codes from the server that the Response constructor rejects.', async () => {
+			const window = new Window({ url: 'http://localhost:8080/' });
+
+			mockNetwork('http', {
+				responseText: 'test',
+				responseProperties: {
+					statusCode: 999,
+					statusMessage: 'Unknown'
+				}
+			});
+
+			const response = await window.fetch('http://localhost:8080/');
+
+			expect(response.ok).toBe(false);
+			expect(response.status).toBe(999);
+			expect(response.statusText).toBe('Unknown');
+			expect(response.clone().status).toBe(999);
+			expect(await response.text()).toBe('test');
 		});
 
 		it('Handles relative virtual server defined as a string without origin', async () => {

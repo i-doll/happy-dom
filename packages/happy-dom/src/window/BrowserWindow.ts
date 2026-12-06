@@ -6,6 +6,7 @@ import { ReadableStream } from 'stream/web';
 import { URLSearchParams } from 'url';
 import VM from 'vm';
 import * as PropertySymbol from '../PropertySymbol.js';
+import BrowserFrameURL from '../browser/utilities/BrowserFrameURL.js';
 import type Animation from '../animation/Animation.js';
 import AnimationTimeline from '../animation/AnimationTimeline.js';
 import DocumentTimeline from '../animation/DocumentTimeline.js';
@@ -31,7 +32,11 @@ import CSSMediaRule from '../css/rules/CSSMediaRule.js';
 import CSSStyleRule from '../css/rules/CSSStyleRule.js';
 import CSSSupportsRule from '../css/rules/CSSSupportsRule.js';
 import CustomElementRegistry from '../custom-element/CustomElementRegistry.js';
+import ElementInternals from '../element-internals/ElementInternals.js';
 import type DOMParser from '../dom-parser/DOMParser.js';
+import XPathEvaluator from '../xpath/XPathEvaluator.js';
+import XPathExpression from '../xpath/XPathExpression.js';
+import XPathResult from '../xpath/XPathResult.js';
 import DataTransfer from '../event/DataTransfer.js';
 import DataTransferItem from '../event/DataTransferItem.js';
 import DataTransferItemList from '../event/DataTransferItemList.js';
@@ -54,10 +59,12 @@ import MessageEvent from '../event/events/MessageEvent.js';
 import MouseEvent from '../event/events/MouseEvent.js';
 import PointerEvent from '../event/events/PointerEvent.js';
 import ProgressEvent from '../event/events/ProgressEvent.js';
+import PromiseRejectionEvent from '../event/events/PromiseRejectionEvent.js';
 import StorageEvent from '../event/events/StorageEvent.js';
 import SubmitEvent from '../event/events/SubmitEvent.js';
 import TouchEvent from '../event/events/TouchEvent.js';
 import WheelEvent from '../event/events/WheelEvent.js';
+import PageTransitionEvent from '../event/events/PageTransitionEvent.js';
 import type DOMException from '../exception/DOMException.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import type AbortController from '../fetch/AbortController.js';
@@ -188,6 +195,7 @@ import type XMLDocument from '../nodes/xml-document/XMLDocument.js';
 import type PermissionStatus from '../permissions/PermissionStatus.js';
 import Permissions from '../permissions/Permissions.js';
 import type Range from '../range/Range.js';
+import StaticRange from '../range/StaticRange.js';
 import ResizeObserver from '../resize-observer/ResizeObserver.js';
 import Screen from '../screen/Screen.js';
 import ScreenDetails from '../screen/ScreenDetails.js';
@@ -203,7 +211,6 @@ import type XMLHttpRequest from '../xml-http-request/XMLHttpRequest.js';
 import type XMLHttpRequestEventTarget from '../xml-http-request/XMLHttpRequestEventTarget.js';
 import type XMLHttpRequestUpload from '../xml-http-request/XMLHttpRequestUpload.js';
 import XMLSerializer from '../xml-serializer/XMLSerializer.js';
-import type CrossOriginBrowserWindow from './CrossOriginBrowserWindow.js';
 import type INodeJSGlobal from './INodeJSGlobal.js';
 import VMGlobalPropertyScript from './VMGlobalPropertyScript.js';
 import WindowPageOpenUtility from './WindowPageOpenUtility.js';
@@ -328,12 +335,14 @@ import PopStateEvent from '../event/events/PopStateEvent.js';
 import type ITimerLoopsLimit from './ITimerLoopsLimit.js';
 import CloseEvent from '../event/events/CloseEvent.js';
 import type WebSocket from '../web-socket/WebSocket.js';
+import type BroadcastChannel from '../broadcast-channel/BroadcastChannel.js';
 import type { TImageBitmapSource } from '../canvas/TImageBitmapSource.js';
 import type IImageBitmapOptions from '../canvas/IImageBitmapOptions.js';
 import ImageBitmap from '../canvas/ImageBitmap.js';
 import type ImageData from '../canvas/ImageData.js';
 import type OffscreenCanvas from '../canvas/OffscreenCanvas.js';
 import type SelectorItem from '../query-selector/SelectorItem.js';
+import ToggleEvent from '../event/events/ToggleEvent.js';
 
 const TIMER = {
 	setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -426,6 +435,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly Image: typeof Image;
 	public declare readonly Audio: typeof Audio;
 	public declare readonly WebSocket: typeof WebSocket;
+	public declare readonly BroadcastChannel: typeof BroadcastChannel;
 
 	// HTML Element classes
 	public declare readonly HTMLAnchorElement: typeof HTMLAnchorElement;
@@ -585,10 +595,12 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly StorageEvent: typeof StorageEvent;
 	public declare readonly SubmitEvent: typeof SubmitEvent;
 	public declare readonly ProgressEvent: typeof ProgressEvent;
+	public declare readonly PromiseRejectionEvent: typeof PromiseRejectionEvent;
 	public declare readonly MediaQueryListEvent: typeof MediaQueryListEvent;
 	public declare readonly HashChangeEvent: typeof HashChangeEvent;
 	public declare readonly ClipboardEvent: typeof ClipboardEvent;
 	public declare readonly CookieChangeEvent: typeof CookieChangeEvent;
+	public declare readonly ToggleEvent: typeof ToggleEvent;
 	public declare readonly TouchEvent: typeof TouchEvent;
 	public declare readonly PopStateEvent: typeof PopStateEvent;
 	public declare readonly Touch: typeof Touch;
@@ -614,7 +626,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly MutationEvent: typeof Event;
 	public declare readonly OfflineAudioCompletionEvent: typeof Event;
 	public declare readonly OverconstrainedError: typeof Event;
-	public declare readonly PageTransitionEvent: typeof Event;
+	public declare readonly PageTransitionEvent: typeof PageTransitionEvent;
 	public declare readonly PaymentRequestUpdateEvent: typeof Event;
 	public declare readonly RelatedEvent: typeof Event;
 	public declare readonly RTCDataChannelEvent: typeof Event;
@@ -648,6 +660,9 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly PermissionStatus: typeof PermissionStatus;
 	public declare readonly XMLHttpRequest: typeof XMLHttpRequest;
 	public declare readonly DOMParser: typeof DOMParser;
+	public declare readonly XPathEvaluator: typeof XPathEvaluator;
+	public declare readonly XPathExpression: typeof XPathExpression;
+	public declare readonly XPathResult: typeof XPathResult;
 	public declare readonly Range: typeof Range;
 	public declare readonly VTTCue: typeof VTTCue;
 	public declare readonly FileReader: typeof FileReader;
@@ -674,6 +689,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly TimeRanges: typeof TimeRanges;
 	public declare readonly TextTrackCueList: typeof TextTrackCueList;
 	public declare readonly ValidityState: typeof ValidityState;
+	public declare readonly ElementInternals: typeof ElementInternals;
 	public declare readonly MutationRecord: typeof MutationRecord;
 	public declare readonly IntersectionObserver: typeof IntersectionObserver;
 	public declare readonly IntersectionObserverEntry: typeof IntersectionObserverEntry;
@@ -722,6 +738,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly XMLSerializer: typeof XMLSerializer;
 	public declare readonly ClipboardItem: typeof ClipboardItem;
 	public declare readonly Selection: typeof Selection;
+	public declare readonly StaticRange: typeof StaticRange;
 	public declare readonly CSSUnitValue: typeof CSSUnitValue;
 	public declare readonly SVGAngle: typeof SVGAngle;
 	public declare readonly SVGAnimatedAngle: typeof SVGAnimatedAngle;
@@ -778,9 +795,13 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly crypto: typeof webcrypto;
 	public declare readonly TextEncoder: typeof TextEncoder;
 	public declare readonly TextDecoder: typeof TextDecoder;
-	public readonly closed = false;
+	public readonly closed: boolean = false;
 	public console: IConsole;
 	public name = '';
+	// Legacy "current event" global (https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-event),
+	// set by EventTarget for the duration of each dispatchEvent() call and restored to
+	// the outer value afterwards. Real browsers expose it as undefined (not null) when idle.
+	public event: Event | undefined = undefined;
 
 	// Node.js Globals (populated by VMGlobalPropertyScript)
 	public declare Array: typeof Array;
@@ -860,14 +881,13 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public [PropertySymbol.browserSettings]: IBrowserSettings;
 	public [PropertySymbol.hasCaptureListeners] = false;
 	public [PropertySymbol.self]: BrowserWindow | null = this;
-	public [PropertySymbol.top]: BrowserWindow | null = this;
-	public [PropertySymbol.parent]: BrowserWindow | null = this;
+	public [PropertySymbol.parent]: BrowserWindow | null = null;
 	public [PropertySymbol.window]: BrowserWindow = this;
 	public [PropertySymbol.frames]: BrowserWindow = this;
-	public [PropertySymbol.internalId]: number = -1;
 	public [PropertySymbol.customElementReactionStack] = new CustomElementReactionStack(this);
 	public [PropertySymbol.moduleImportMap]: IModuleImportMap | null = null;
 	public [PropertySymbol.openWebSockets]: WebSocket[] = [];
+	public [PropertySymbol.openBroadcastChannels]: Set<BroadcastChannel> = new Set();
 
 	/* eslint-enable jsdoc/require-jsdoc */
 
@@ -879,7 +899,15 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	#outerWidth: number | null = null;
 	#outerHeight: number | null = null;
 	#devicePixelRatio: number | null = null;
-	#zeroDelayTimeout: { timeouts: Array<Timeout> | null } = { timeouts: null };
+	public [PropertySymbol.zeroDelayTimeout]: {
+		timeouts: Array<Timeout> | null;
+		timer?: NodeJS.Timeout;
+	} = {
+		timeouts: null
+	};
+	#animationFrameCallbacks: Map<number, (timestamp: number) => void> = new Map();
+	#animationFrameHandle: number = 0;
+	#animationFrameImmediate: NodeJS.Immediate | null = null;
 	#timerLoopStacks: string[] = [];
 	#timerLoopLimits: ITimerLoopsLimit[] = [];
 	#modules: {
@@ -910,7 +938,10 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		this[PropertySymbol.readyStateManager] = new DocumentReadyStateManager(browserFrame);
 		this[PropertySymbol.location] = new Location(this.#browserFrame, options?.url ?? 'about:blank');
 
-		browserFrame[PropertySymbol.history].currentItem.href = options?.url ?? 'about:blank';
+		if (options?.url) {
+			browserFrame[PropertySymbol.history].currentItem.url = options?.url;
+			browserFrame[PropertySymbol.history].currentItem.documentState.url = options.url;
+		}
 
 		WindowBrowserContext.setWindowBrowserFrameRelation(this, this.#browserFrame);
 
@@ -2013,7 +2044,12 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * @returns Top.
 	 */
 	public get top(): BrowserWindow {
-		return this[PropertySymbol.top]!;
+		if (this.closed) {
+			return this[PropertySymbol.window];
+		}
+		const top = this.#browserFrame.page.mainFrame[PropertySymbol.windowAccess].getWindow(this);
+		// Self references go through the internal "window" property, as it can be replaced by the global object (e.g. by GlobalRegistrator).
+		return top === this ? this[PropertySymbol.window] : top;
 	}
 
 	/**
@@ -2022,7 +2058,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * @returns Parent.
 	 */
 	public get parent(): BrowserWindow {
-		return this[PropertySymbol.parent]!;
+		if (this[PropertySymbol.parent]) {
+			return this[PropertySymbol.parent];
+		}
+		if (this.closed || !this.#browserFrame.parentFrame) {
+			return this[PropertySymbol.window];
+		}
+		const parent = this.#browserFrame.parentFrame[PropertySymbol.windowAccess].getWindow(this);
+		return parent === this ? this[PropertySymbol.window] : parent;
 	}
 
 	/**
@@ -2120,8 +2163,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 *
 	 * @returns Opener.
 	 */
-	public get opener(): BrowserWindow | CrossOriginBrowserWindow | null {
-		return this.#browserFrame[PropertySymbol.openerWindow];
+	public get opener(): BrowserWindow | null {
+		if (this.closed) {
+			return null;
+		}
+		return (
+			this.#browserFrame[PropertySymbol.opener]?.[PropertySymbol.windowAccess].getWindow(this) ||
+			null
+		);
 	}
 
 	/**
@@ -2392,6 +2441,45 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	}
 
 	/**
+	 * Displays a dialog with a message.
+	 *
+	 * Happy DOM has no user to show a dialog to, so it does what the HTML specification says a user agent that cannot show simple dialogs does: returns without waiting.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-alert
+	 * @param [_message] Message.
+	 */
+	public alert(_message?: unknown): void {
+		// Cannot show simple dialogs.
+	}
+
+	/**
+	 * Displays a dialog with a message, asking the user to confirm or cancel.
+	 *
+	 * Happy DOM has no user to show a dialog to, so it does what the HTML specification says a user agent that cannot show simple dialogs does: returns false, as if the dialog was cancelled.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-confirm
+	 * @param [_message] Message.
+	 * @returns False.
+	 */
+	public confirm(_message?: unknown): boolean {
+		return false;
+	}
+
+	/**
+	 * Displays a dialog with a message, asking the user to enter text.
+	 *
+	 * Happy DOM has no user to show a dialog to, so it does what the HTML specification says a user agent that cannot show simple dialogs does: returns null, as if the dialog was cancelled.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-prompt
+	 * @param [_message] Message.
+	 * @param [_defaultValue] Default value.
+	 * @returns Null.
+	 */
+	public prompt(_message?: unknown, _defaultValue?: unknown): string | null {
+		return null;
+	}
+
+	/**
 	 * Loads a specified resource into a new or existing browsing context (that is, a tab, a window, or an iframe) under a specified name.
 	 *
 	 * @param [url] URL.
@@ -2399,11 +2487,10 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 * @param [features] Window features.
 	 * @returns Window.
 	 */
-	public open(
-		url?: string,
-		target?: string,
-		features?: string
-	): BrowserWindow | CrossOriginBrowserWindow | null {
+	public open(url?: string, target?: string, features?: string): BrowserWindow | null {
+		if (this.closed) {
+			return null;
+		}
 		return WindowPageOpenUtility.openPage(this.#browserFrame, {
 			url,
 			target,
@@ -2413,17 +2500,25 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 
 	/**
 	 * Closes the window.
+	 *
+	 * @see https://developer.mozilla.org/en-US/docs/Web/API/Window/close
 	 */
 	public close(): void {
+		if (this.closed) {
+			return;
+		}
 		// Users can only close the main frame of a page (not child frames such as iframes).
+		// Windows are script-closable if they were created by web content. This generally includes:
+		// - Windows opened using Window.open()
+		// - Windows opened via web content, such as links (<a target="_blank">) or forms (<form target="_blank">), without user modifier actions
 		if (
 			this.#browserFrame.page.mainFrame === this.#browserFrame &&
-			// Scripts may close only the windows that were opened by them.
-			// In this case, this means windows that have been opened by another window
-			this.#browserFrame[PropertySymbol.openerWindow]
+			!!this.#browserFrame[PropertySymbol.opener]
 		) {
 			this[PropertySymbol.destroy]();
 			this.#browserFrame.page.close();
+		} else if (!this.#browserFrame[PropertySymbol.opener]) {
+			this.console.warn('Scripts may close only the windows that were opened by them.');
 		}
 	}
 
@@ -2490,7 +2585,16 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		// Grouping timeouts will also improve the performance of the async task manager.
 		// It also makes the async task manager more stable as many timeouts may cause waitUntilComplete() to be resolved too early.
 		if (!delay) {
-			const zeroDelayTimeout = this.#zeroDelayTimeout;
+			const zeroDelayTimeout = this[PropertySymbol.zeroDelayTimeout];
+
+			// A batch whose backing timer was cancelled from the outside (e.g. by happyDOM.abort() or a test runner switching off fake timers) can never flush, so a new batch is started for later zero-delay timeouts.
+			if (
+				zeroDelayTimeout.timeouts &&
+				zeroDelayTimeout.timer &&
+				(<{ _destroyed?: boolean }>(<unknown>zeroDelayTimeout.timer))._destroyed === true
+			) {
+				zeroDelayTimeout.timeouts = null;
+			}
 
 			if (!zeroDelayTimeout.timeouts) {
 				const useTryCatch =
@@ -2501,7 +2605,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 				const id = TIMER.setTimeout(() => {
 					// We need to call endTimer() before the callback as the callback might throw an error.
 					this.#browserFrame[PropertySymbol.asyncTaskManager].endTimer(id);
-					const timeouts = zeroDelayTimeout.timeouts!;
+					const timeouts = zeroDelayTimeout.timeouts ?? [];
 					zeroDelayTimeout.timeouts = null;
 					for (const timeout of timeouts) {
 						if (useTryCatch) {
@@ -2521,6 +2625,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 				}, 0);
 
 				zeroDelayTimeout.timeouts = [];
+				zeroDelayTimeout.timer = id;
 				this.#browserFrame[PropertySymbol.asyncTaskManager].startTimer(id);
 			}
 
@@ -2569,7 +2674,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 */
 	public clearTimeout(id: NodeJS.Timeout): void {
 		if (id && id instanceof Timeout) {
-			const zeroDelayTimeout = this.#zeroDelayTimeout;
+			const zeroDelayTimeout = this[PropertySymbol.zeroDelayTimeout];
 			if (!zeroDelayTimeout.timeouts) {
 				return;
 			}
@@ -2658,12 +2763,13 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	/**
 	 * Mock animation frames with timeouts.
 	 *
+	 * @see https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-requestanimationframe
 	 * @param callback Callback.
-	 * @returns ID.
+	 * @returns Handle that can be sent to cancelAnimationFrame().
 	 */
-	public requestAnimationFrame(callback: (timestamp: number) => void): NodeJS.Immediate {
+	public requestAnimationFrame(callback: (timestamp: number) => void): number {
 		if (this.closed) {
-			return <NodeJS.Immediate>{};
+			return 0;
 		}
 		const settings = this.#browserFrame.page.context.browser.settings;
 
@@ -2680,7 +2786,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 						? 1
 						: (settings.timer.preventTimerLoops.requestAnimationFrame ?? 1))
 				) {
-					return <NodeJS.Immediate>{};
+					return 0;
 				}
 			} else {
 				timerLoopStacks.push(stack);
@@ -2691,44 +2797,71 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			}
 		}
 
-		const useTryCatch =
-			!settings ||
-			(!settings.disableErrorCapturing &&
-				settings.errorCapture === BrowserErrorCaptureEnum.tryAndCatch);
-		const id = TIMER.setImmediate(() => {
-			// We need to call endImmediate() before the callback as the callback might throw an error.
-			this.#browserFrame[PropertySymbol.asyncTaskManager].endImmediate(id);
-			if (useTryCatch) {
-				let result: any;
-				try {
-					result = callback(this.performance.now());
-				} catch (error) {
-					this[PropertySymbol.dispatchError](<Error>error);
+		// All callbacks registered for the same frame are grouped into one immediate, as the specification
+		// requires "run the animation frame callbacks" to invoke every callback of a frame in one task.
+		// Grouping the callbacks also improves the performance of the async task manager.
+		// @see https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks
+		if (!this.#animationFrameImmediate) {
+			const animationFrameCallbacks = this.#animationFrameCallbacks;
+			const useTryCatch =
+				!settings ||
+				(!settings.disableErrorCapturing &&
+					settings.errorCapture === BrowserErrorCaptureEnum.tryAndCatch);
+
+			const id = TIMER.setImmediate(() => {
+				// We need to call endImmediate() before the callbacks as a callback might throw an error.
+				this.#browserFrame[PropertySymbol.asyncTaskManager].endImmediate(id);
+				this.#animationFrameImmediate = null;
+
+				// The specification requires all callbacks of a frame to be invoked with the same timestamp.
+				const timestamp = this.performance.now();
+
+				// The handles are read before the callbacks are invoked, so that a callback registered during
+				// the frame is invoked in the next frame instead of the current one.
+				for (const handle of [...animationFrameCallbacks.keys()]) {
+					const animationFrameCallback = animationFrameCallbacks.get(handle);
+
+					// The callback may have been canceled by an earlier callback in the same frame.
+					if (!animationFrameCallback) {
+						continue;
+					}
+
+					animationFrameCallbacks.delete(handle);
+
+					if (useTryCatch) {
+						let result: any;
+						try {
+							result = animationFrameCallback(timestamp);
+						} catch (error) {
+							this[PropertySymbol.dispatchError](<Error>error);
+						}
+						if (result instanceof Promise) {
+							result.catch((error: Error) => this[PropertySymbol.dispatchError](error));
+						}
+					} else {
+						animationFrameCallback(timestamp);
+					}
 				}
-				if (result instanceof Promise) {
-					result.catch((error: Error) => this[PropertySymbol.dispatchError](error));
-				}
-			} else {
-				callback(this.performance.now());
-			}
-		});
-		this.#browserFrame[PropertySymbol.asyncTaskManager].startImmediate(id);
-		return id;
+			});
+
+			this.#animationFrameImmediate = id;
+			this.#browserFrame[PropertySymbol.asyncTaskManager].startImmediate(id);
+		}
+
+		this.#animationFrameHandle++;
+		this.#animationFrameCallbacks.set(this.#animationFrameHandle, callback);
+
+		return this.#animationFrameHandle;
 	}
 
 	/**
 	 * Mock animation frames with timeouts.
 	 *
-	 * @param id ID.
+	 * @see https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-cancelanimationframe
+	 * @param handle Handle returned by requestAnimationFrame().
 	 */
-	public cancelAnimationFrame(id: NodeJS.Immediate): void {
-		// We need to make sure that the ID is an Immediate object, otherwise Node.js might throw an error.
-		// This is only necessary if we are in a Node.js environment.
-		if (IS_NODE_JS_TIMEOUT_ENVIRONMENT && (!id || id.constructor.name !== 'Immediate')) {
-			return;
-		}
-		TIMER.clearImmediate(id);
-		this.#browserFrame[PropertySymbol.asyncTaskManager].endImmediate(id);
+	public cancelAnimationFrame(handle: number): void {
+		this.#animationFrameCallbacks.delete(handle);
 	}
 
 	/**
@@ -2827,16 +2960,25 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 */
 	public postMessage(message: unknown, targetOrigin = '*', _transfer?: unknown[]): void {
 		// TODO: Implement transfer.
+		this[PropertySymbol.postMessage](message, targetOrigin, this.#browserFrame);
+	}
+
+	/**
+	 * Posts a message with an explicit sender window.
+	 *
+	 * @param message Message.
+	 * @param targetOrigin Target origin.
+	 * @param sourceFrame Source frame.
+	 */
+	public [PropertySymbol.postMessage](
+		message: unknown,
+		targetOrigin: string,
+		sourceFrame: IBrowserFrame
+	): void {
+		// TODO: Implement transfer.
 
 		if (this.closed) {
 			return;
-		}
-
-		if (targetOrigin && targetOrigin !== '*' && this.location.origin !== targetOrigin) {
-			throw new this.DOMException(
-				`Failed to execute 'postMessage' on 'Window': The target origin provided ('${targetOrigin}') does not match the recipient window\'s origin ('${this.location.origin}').`,
-				DOMExceptionNameEnum.securityError
-			);
 		}
 
 		try {
@@ -2848,20 +2990,25 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			);
 		}
 
-		this.setTimeout(() =>
+		this.setTimeout(() => {
+			if (
+				this.closed ||
+				(targetOrigin &&
+					targetOrigin !== '*' &&
+					BrowserFrameURL.getSerializedOrigin(this.#browserFrame) !== targetOrigin)
+			) {
+				return;
+			}
+
 			this.dispatchEvent(
 				new MessageEvent('message', {
 					data: message,
-					origin: this.#browserFrame.parentFrame
-						? this.#browserFrame.parentFrame.window.location.origin
-						: this.#browserFrame.window.location.origin,
-					source: this.#browserFrame.parentFrame
-						? this.#browserFrame.parentFrame.window
-						: this.#browserFrame.window,
+					origin: BrowserFrameURL.getSerializedOrigin(sourceFrame),
+					source: sourceFrame[PropertySymbol.windowAccess].getWindow(this),
 					lastEventId: ''
 				})
-			)
-		);
+			);
+		});
 	}
 
 	/**
@@ -2882,7 +3029,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		}
 
 		// We can only resize the window if it is a popup.
-		if (this.#browserFrame[PropertySymbol.popup]) {
+		if (this.#browserFrame.page[PropertySymbol.popup]) {
 			this.#browserFrame.page.setViewport({ width, height });
 		}
 	}
@@ -2905,7 +3052,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		}
 
 		// We can only resize the window if it is a popup.
-		if (this.#browserFrame[PropertySymbol.popup]) {
+		if (this.#browserFrame.page[PropertySymbol.popup]) {
 			const viewport = this.#browserFrame.page.viewport;
 			this.#browserFrame.page.setViewport({
 				width: viewport.width + width,
@@ -2941,6 +3088,24 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 			sw,
 			sh,
 			options
+		);
+	}
+
+	/**
+	 * Reports an error: outputs it to the console and dispatches an "error"
+	 * event at the global object, the same way as an unhandled exception.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror
+	 * @param error Error.
+	 */
+	public reportError(error: unknown): void {
+		this.#browserFrame.page.console.error(error);
+		this.dispatchEvent(
+			new ErrorEvent('error', {
+				message: error instanceof Error ? error.message : '',
+				// Browsers report any value thrown, not only Error instances.
+				error: <Error>error
+			})
 		);
 	}
 
@@ -3044,6 +3209,12 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 
 		this[PropertySymbol.openWebSockets] = [];
 
+		for (const broadcastChannel of this[PropertySymbol.openBroadcastChannels]) {
+			broadcastChannel[PropertySymbol.destroy]();
+		}
+
+		this[PropertySymbol.openBroadcastChannels].clear();
+
 		this.document[PropertySymbol.destroy]();
 
 		// Create some empty elements for scripts that are still running.
@@ -3085,7 +3256,6 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 
 		// Clear parent/top references to break circular references
 		this[PropertySymbol.parent] = null;
-		this[PropertySymbol.top] = null;
 
 		WindowBrowserContext.removeWindowBrowserFrameRelation(this);
 	}
@@ -3303,12 +3473,14 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		StorageEvent,
 		SubmitEvent,
 		ProgressEvent,
+		PromiseRejectionEvent,
 		MediaQueryListEvent,
 		HashChangeEvent,
 		ClipboardEvent,
 		CookieChangeEvent,
 		TouchEvent,
 		PopStateEvent,
+		ToggleEvent,
 		Touch,
 		AudioProcessingEvent: Event,
 		BeforeInputEvent: Event,
@@ -3330,7 +3502,10 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		MutationEvent: Event,
 		OfflineAudioCompletionEvent: Event,
 		OverconstrainedError: Event,
-		PageTransitionEvent: Event,
+		PageTransitionEvent,
+		XPathEvaluator,
+		XPathExpression,
+		XPathResult,
 		PaymentRequestUpdateEvent: Event,
 		RelatedEvent: Event,
 		RTCDataChannelEvent: Event,
@@ -3353,6 +3528,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		TimeRanges,
 		TextTrackCueList,
 		ValidityState,
+		ElementInternals,
 		MutationRecord,
 		IntersectionObserver,
 		IntersectionObserverEntry,
@@ -3401,6 +3577,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		XMLSerializer,
 		ClipboardItem,
 		Selection,
+		StaticRange,
 		CSSUnitValue,
 		SVGAngle,
 		SVGAnimatedAngle,

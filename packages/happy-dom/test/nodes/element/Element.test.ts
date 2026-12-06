@@ -5,6 +5,7 @@ import CustomElement from '../../CustomElement.js';
 import ShadowRoot from '../../../src/nodes/shadow-root/ShadowRoot.js';
 import type Document from '../../../src/nodes/document/Document.js';
 import type Text from '../../../src/nodes/text/Text.js';
+import type HTMLSlotElement from '../../../src/nodes/html-slot-element/HTMLSlotElement.js';
 import type HTMLElement from '../../../src/nodes/html-element/HTMLElement.js';
 import DOMRect from '../../../src/dom/DOMRect.js';
 import NamespaceURI from '../../../src/config/NamespaceURI.js';
@@ -13,6 +14,7 @@ import QuerySelector from '../../../src/query-selector/QuerySelector.js';
 import ChildNodeUtility from '../../../src/nodes/child-node/ChildNodeUtility.js';
 import NonDocumentChildNodeUtility from '../../../src/nodes/child-node/NonDocumentChildNodeUtility.js';
 import type HTMLTemplateElement from '../../../src/nodes/html-template-element/HTMLTemplateElement.js';
+import type HTMLInputElement from '../../../src/nodes/html-input-element/HTMLInputElement.js';
 import Node from '../../../src/nodes/node/Node.js';
 import HTMLCollection from '../../../src/nodes/element/HTMLCollection.js';
 import Element from '../../../src/nodes/element/Element.js';
@@ -350,6 +352,177 @@ describe('Element', () => {
 		});
 	});
 
+	describe('get assignedSlot()', () => {
+		/**
+		 * Attaches an open shadow root containing the given markup.
+		 *
+		 * @param html Shadow root markup.
+		 * @param [mode] Shadow root mode.
+		 * @param [slotAssignment] Slot assignment mode.
+		 * @returns Host element.
+		 */
+		const createHost = (
+			html: string,
+			mode: 'open' | 'closed' = 'open',
+			slotAssignment?: 'named' | 'manual'
+		): Element => {
+			const host = document.createElement('div');
+			const shadowRoot = host.attachShadow({ mode, slotAssignment });
+			shadowRoot.innerHTML = html;
+			document.body.appendChild(host);
+			return host;
+		};
+
+		it('Returns the named slot the element is assigned to.', () => {
+			const host = createHost('<slot name="slot1"></slot>');
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('slot')).toBe(true);
+		});
+
+		it('Returns the default slot for an element without a slot name.', () => {
+			const host = createHost('<slot name="slot1"></slot><slot></slot>');
+			const element = document.createElement('div');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('slot:not([name])')).toBe(
+				true
+			);
+		});
+
+		it('Returns the default slot for an element with an empty slot name.', () => {
+			const host = createHost('<slot name="slot1"></slot><slot></slot>');
+			const element = document.createElement('div');
+			element.setAttribute('slot', '');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('slot:not([name])')).toBe(
+				true
+			);
+		});
+
+		it('Returns the first slot in tree order when two slots share a name.', () => {
+			const host = createHost(
+				'<slot name="slot1" id="first"></slot><slot name="slot1" id="second"></slot>'
+			);
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('#first')).toBe(true);
+		});
+
+		it('Returns a slot nested inside the shadow tree.', () => {
+			const host = createHost('<div><span><slot name="slot1"></slot></span></div>');
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('slot')).toBe(true);
+		});
+
+		it('Returns the slot a slot element in the light DOM is assigned to.', () => {
+			const host = createHost('<slot name="slot1"></slot>');
+			const element = document.createElement('slot');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot === host.shadowRoot?.querySelector('slot[name="slot1"]')).toBe(
+				true
+			);
+		});
+
+		it('Returns null when the shadow root is closed.', () => {
+			const host = createHost('<slot name="slot1"></slot>', 'closed');
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot).toBe(null);
+		});
+
+		it('Returns null when no slot matches the slot name.', () => {
+			const host = createHost('<slot name="slot1"></slot>');
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'unknown');
+
+			host.appendChild(element);
+
+			expect(element.assignedSlot).toBe(null);
+		});
+
+		it('Returns null when the parent element has no shadow root.', () => {
+			const parent = document.createElement('div');
+			const element = document.createElement('div');
+
+			parent.appendChild(element);
+
+			expect(element.assignedSlot).toBe(null);
+		});
+
+		it('Returns null for an element that has no parent node.', () => {
+			expect(document.createElement('div').assignedSlot).toBe(null);
+		});
+
+		it('Returns null for an element inside the shadow root.', () => {
+			const host = createHost('<slot name="slot1"></slot>');
+
+			expect(host.shadowRoot?.querySelector('slot')?.assignedSlot).toBe(null);
+		});
+
+		it('Returns null after the element has been removed from the host.', () => {
+			const host = createHost('<slot name="slot1"></slot>');
+			const element = document.createElement('div');
+			element.setAttribute('slot', 'slot1');
+
+			host.appendChild(element);
+			expect(element.assignedSlot).not.toBe(null);
+
+			element.remove();
+			expect(element.assignedSlot).toBe(null);
+		});
+
+		it('Returns the manually assigned slot when slot assignment is "manual".', () => {
+			const host = createHost('<slot></slot>', 'open', 'manual');
+			const slot = <HTMLSlotElement>host.shadowRoot?.querySelector('slot');
+			const element = document.createElement('div');
+
+			host.appendChild(element);
+			expect(element.assignedSlot).toBe(null);
+
+			slot.assign(element);
+
+			expect(element.assignedSlot === slot).toBe(true);
+		});
+
+		// Firefox and WebKit return null here, matching "find a slot" step 5,
+		// which asks for a slot in the shadow root's descendants. Chromium
+		// returns the detached slot while reporting an empty assignedNodes()
+		// for that same slot.
+		it('Returns null when the manually assigned slot has been removed from the shadow root.', () => {
+			const host = createHost('<slot></slot>', 'open', 'manual');
+			const slot = <HTMLSlotElement>host.shadowRoot?.querySelector('slot');
+			const element = document.createElement('div');
+
+			host.appendChild(element);
+			slot.assign(element);
+			expect(element.assignedSlot === slot).toBe(true);
+
+			slot.remove();
+
+			expect(element.assignedSlot).toBe(null);
+		});
+	});
+
 	describe('set slot()', () => {
 		it('Sets the element "slot" as an attribute.', () => {
 			element.slot = 'slot';
@@ -382,6 +555,31 @@ describe('Element', () => {
 		it('Sets the element "role" as an attribute.', () => {
 			element.role = 'role';
 			expect(element.getAttribute('role')).toBe('role');
+		});
+	});
+
+	describe('ARIA reflection properties', () => {
+		it('Returns the attribute value or null for "ariaLabel".', () => {
+			expect(element.ariaLabel).toBe(null);
+			element.setAttribute('aria-label', 'Save draft');
+			expect(element.ariaLabel).toBe('Save draft');
+		});
+
+		it('Sets the attribute and removes it when set to null.', () => {
+			element.ariaPressed = 'true';
+			expect(element.getAttribute('aria-pressed')).toBe('true');
+			element.ariaPressed = null;
+			expect(element.hasAttribute('aria-pressed')).toBe(false);
+		});
+
+		it('Maps multi-word properties to lowercase attribute names.', () => {
+			element.ariaHasPopup = 'menu';
+			element.ariaKeyShortcuts = 'Alt+S';
+			element.ariaValueNow = '5';
+			expect(element.getAttribute('aria-haspopup')).toBe('menu');
+			expect(element.getAttribute('aria-keyshortcuts')).toBe('Alt+S');
+			expect(element.getAttribute('aria-valuenow')).toBe('5');
+			expect(element.ariaValueNow).toBe('5');
 		});
 	});
 
@@ -491,6 +689,34 @@ describe('Element', () => {
 			element.textContent = '';
 
 			expect(element.childNodes.length).toBe(0);
+		});
+
+		it('Removes all child nodes if textContent is set to null or undefined.', () => {
+			const textNode = document.createTextNode('text1');
+
+			element.appendChild(textNode);
+
+			element.textContent = <string>(<unknown>null);
+
+			expect(element.childNodes.length).toBe(0);
+
+			element.appendChild(textNode);
+
+			element.textContent = <string>(<unknown>undefined);
+
+			expect(element.childNodes.length).toBe(0);
+		});
+
+		it('Stringifies the value instead of treating falsy non-string values as empty.', () => {
+			element.textContent = <string>(<unknown>0);
+			expect(element.textContent).toBe('0');
+			expect(element.childNodes.length).toBe(1);
+
+			element.textContent = <string>(<unknown>false);
+			expect(element.textContent).toBe('false');
+
+			element.textContent = <string>(<unknown>NaN);
+			expect(element.textContent).toBe('NaN');
 		});
 	});
 
@@ -945,6 +1171,25 @@ describe('Element', () => {
 			expect(insertedNode).toBe(null);
 			expect(newNode.isConnected).toBe(false);
 		});
+
+		it('Matches the position ASCII case-insensitively.', () => {
+			const parent = document.createElement('div');
+			const newNode = document.createElement('span');
+			document.body.appendChild(parent);
+
+			parent.insertAdjacentElement(<'beforeend'>'BeforeEnd', newNode);
+
+			expect(parent.childNodes[0] === newNode).toBe(true);
+		});
+
+		it('Returns with null for an unrecognised position.', () => {
+			const parent = document.createElement('div');
+			const newNode = document.createElement('span');
+			document.body.appendChild(parent);
+
+			expect(parent.insertAdjacentElement(<'beforeend'>(<unknown>'invalid'), newNode)).toBe(null);
+			expect(newNode.isConnected).toBe(false);
+		});
 	});
 
 	describe('insertAdjacentHTML()', () => {
@@ -1010,6 +1255,124 @@ describe('Element', () => {
 			expect(document.body.childNodes[0] === parent).toBe(true);
 			expect((<Element>document.body.childNodes[1]).outerHTML).toEqual(markup);
 			expect(document.body.childNodes[2] === sibling).toBe(true);
+		});
+
+		it('Parses markup using the target element as context, keeping table rows and cells.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<table><tbody class="x"><tr><td>one</td></tr></tbody></table>';
+			document.body.appendChild(container);
+
+			const tbody = <Element>container.querySelector('.x');
+			tbody.insertAdjacentHTML('beforeend', '<tr class="added"><td>two</td></tr>');
+
+			expect(container.querySelectorAll('tbody > tr').length).toBe(2);
+			expect(tbody.innerHTML).toBe('<tr><td>one</td></tr><tr class="added"><td>two</td></tr>');
+		});
+
+		it('Keeps source order when inserting multiple nodes with "afterbegin".', () => {
+			const div = document.createElement('div');
+			div.innerHTML = '<i>z</i>';
+			document.body.appendChild(div);
+
+			div.insertAdjacentHTML('afterbegin', '<b>1</b><b>2</b>');
+
+			expect(div.innerHTML).toBe('<b>1</b><b>2</b><i>z</i>');
+		});
+
+		it('Keeps source order when inserting multiple nodes with "afterend".', () => {
+			const div = document.createElement('div');
+			const sibling = document.createElement('span');
+			document.body.appendChild(div);
+			document.body.appendChild(sibling);
+
+			div.insertAdjacentHTML('afterend', '<b>1</b><b>2</b>');
+
+			expect((<Element>document.body.childNodes[1]).outerHTML).toBe('<b>1</b>');
+			expect((<Element>document.body.childNodes[2]).outerHTML).toBe('<b>2</b>');
+			expect(document.body.childNodes[3] === sibling).toBe(true);
+		});
+
+		it('Throws a NoModificationAllowedError when using "beforebegin" on a parentless element.', () => {
+			const orphan = document.createElement('div');
+
+			expect(() => orphan.insertAdjacentHTML('beforebegin', '<b>x</b>')).toThrow(
+				new window.DOMException(
+					`Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.`,
+					DOMExceptionNameEnum.noModificationAllowedError
+				)
+			);
+		});
+
+		it('Throws a NoModificationAllowedError when using "afterend" on a parentless element.', () => {
+			const orphan = document.createElement('div');
+
+			expect(() => orphan.insertAdjacentHTML('afterend', '<b>x</b>')).toThrow(
+				new window.DOMException(
+					`Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.`,
+					DOMExceptionNameEnum.noModificationAllowedError
+				)
+			);
+		});
+
+		it('Throws a SyntaxError for an invalid position.', () => {
+			const div = document.createElement('div');
+			document.body.appendChild(div);
+
+			expect(() => div.insertAdjacentHTML(<'beforebegin'>(<unknown>'invalid'), '<b>x</b>')).toThrow(
+				new window.DOMException(
+					`The value provided ('invalid') is not a valid enum value of type InsertPosition.`,
+					DOMExceptionNameEnum.syntaxError
+				)
+			);
+		});
+
+		it('Matches the position ASCII case-insensitively.', () => {
+			const div = document.createElement('div');
+			document.body.appendChild(div);
+
+			div.insertAdjacentHTML(<'beforeend'>'BeforeEnd', '<b>1</b>');
+
+			expect(div.innerHTML).toBe('<b>1</b>');
+		});
+
+		it('Uses a "body" context when inserting into the document element.', () => {
+			document.documentElement.insertAdjacentHTML('beforeend', '<div class="added">x</div>');
+
+			expect(document.querySelectorAll('head').length).toBe(1);
+			expect(document.querySelectorAll('body').length).toBe(1);
+			expect(document.documentElement.lastElementChild?.outerHTML).toBe(
+				'<div class="added">x</div>'
+			);
+		});
+
+		it('Inserts into the own children of a <template> target, not its content.', () => {
+			const template = <HTMLTemplateElement>document.createElement('template');
+			document.body.appendChild(template);
+
+			template.insertAdjacentHTML('beforeend', '<div>x</div>');
+
+			expect(template.content.childNodes.length).toBe(0);
+			expect(template.childNodes.length).toBe(1);
+			expect((<Element>template.firstChild).outerHTML).toBe('<div>x</div>');
+		});
+
+		it('Unchecks an already checked radio button elsewhere in the form when the inserted markup has a radio button checked in the same group.', () => {
+			const form = document.createElement('form');
+			const existingRadio = document.createElement('input');
+
+			existingRadio.type = 'radio';
+			existingRadio.name = 'g';
+			existingRadio.checked = true;
+
+			form.appendChild(existingRadio);
+			document.body.appendChild(form);
+
+			form.insertAdjacentHTML('beforeend', '<input type="radio" name="g" checked>');
+
+			const newRadio = <HTMLInputElement>form.lastChild;
+
+			expect(existingRadio.checked).toBe(false);
+			expect(newRadio.checked).toBe(true);
 		});
 	});
 
@@ -1834,6 +2197,26 @@ describe('Element', () => {
 			expect((<any>element).attributes['key2'].ownerDocument === document).toBe(true);
 		});
 
+		it('Does not read the matching property getter when setting an attribute.', () => {
+			// "onSetAttribute" clears property event listeners for attributes such as "onclick".
+			// It must check the cheap "on" prefix before reading the property, otherwise getters
+			// with side effects (e.g. "href", which resolves a URL) run on every attribute set.
+			const anchor = document.createElement('a');
+			let hrefReads = 0;
+			Object.defineProperty(anchor, 'href', {
+				configurable: true,
+				get() {
+					hrefReads++;
+					return '';
+				}
+			});
+
+			anchor.setAttribute('href', '/path');
+			anchor.setAttribute('class', 'link');
+
+			expect(hrefReads).toBe(0);
+		});
+
 		it('Sets valid attribute names', () => {
 			// ✅ Basic letters (lowercase & uppercase)
 			element.setAttribute(`abc`, '1');
@@ -2008,6 +2391,13 @@ describe('Element', () => {
 			} catch (error) {
 				expect((<any>error).name).toBe(DOMExceptionNameEnum.invalidCharacterError);
 			}
+		});
+
+		it("Doesn't call a property getter with the same name as the attribute.", () => {
+			const getter = vi.fn(() => 'value');
+			Object.defineProperty(element, 'test', { get: getter, configurable: true });
+			element.setAttribute('test', 'value');
+			expect(getter).not.toHaveBeenCalled();
 		});
 	});
 
@@ -2360,8 +2750,8 @@ describe('Element', () => {
 	});
 
 	describe('toString()', () => {
-		it('Returns the same as outerHTML.', () => {
-			expect(element.toString()).toBe(element.outerHTML);
+		it('Returns "[object HTMLDivElement]".', () => {
+			expect(element.toString()).toBe('[object HTMLDivElement]');
 		});
 	});
 

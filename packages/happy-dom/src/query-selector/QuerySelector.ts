@@ -5,6 +5,7 @@ import { hasClassToken } from './SelectorItem.js';
 import NamespaceURI from '../config/NamespaceURI.js';
 import NodeList from '../nodes/node/NodeList.js';
 import NodeTypeEnum from '../nodes/node/NodeTypeEnum.js';
+import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import SelectorCombinatorEnum from './SelectorCombinatorEnum.js';
 import type Document from '../nodes/document/Document.js';
 import type DocumentFragment from '../nodes/document-fragment/DocumentFragment.js';
@@ -27,6 +28,15 @@ const INVALID_SELECTOR_REGEXP = /^[.#\[]?\d|[.#]$/;
  */
 const GLOBAL_SELECTOR_CACHE: Map<string, Array<Array<SelectorItem>>> = new Map();
 const MAX_GLOBAL_SELECTOR_CACHE_SIZE = 4096;
+
+/**
+ * Selector groups whose result must not be stored in the query caches, as they depend on state
+ * that does not invalidate them (":valid" and ":invalid" read live constraint validation state,
+ * such as the current value of an input).
+ */
+const UNCACHEABLE_SELECTOR_GROUPS: WeakSet<Array<Array<SelectorItem>>> = new WeakSet();
+const UNCACHEABLE_SELECTOR_REGEXP = /:(?:in)?valid(?![\w-])/i;
+const NO_CACHE = { set: (): void => {} };
 
 /**
  * Namespace-aware tag name comparison matching SelectorItem.matchWeight().
@@ -78,6 +88,10 @@ export default class QuerySelector {
 			globalMatchFunction: this.globalMatchFunction,
 			ignoreErrors: options.ignoreErrors
 		}).getSelectorGroups(trimmed);
+
+		if (UNCACHEABLE_SELECTOR_REGEXP.test(trimmed)) {
+			UNCACHEABLE_SELECTOR_GROUPS.add(groups);
+		}
 
 		// Only cache non-empty valid selector groups globally (invalid selectors with ignoreErrors=true
 		// return [], which must still throw when ignoreErrors=false).
@@ -138,13 +152,15 @@ export default class QuerySelector {
 
 		if (<string>selector === '') {
 			throw new window.DOMException(
-				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': The provided selector is empty.`
+				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': The provided selector is empty.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
 		if (typeof selector === 'function') {
 			throw new window.DOMException(
-				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
@@ -160,16 +176,17 @@ export default class QuerySelector {
 
 		if (INVALID_SELECTOR_REGEXP.test(selector)) {
 			throw new window.DOMException(
-				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'querySelectorAll' on '${node.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
-		const cache = node[PropertySymbol.cache].querySelectorAll;
+		const selectorCache = node[PropertySymbol.cache].querySelectorAll;
 		const rootForVersion = this.getVersionRoot(node);
 		const nodeVersion = node[PropertySymbol.subtreeVersion];
 		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
 
-		const cachedResult = cache.get(selector);
+		const cachedResult = selectorCache.get(selector);
 
 		if (cachedResult) {
 			if (
@@ -179,12 +196,13 @@ export default class QuerySelector {
 			) {
 				return cachedResult.result;
 			}
-			cache.delete(selector);
+			selectorCache.delete(selector);
 		}
 
 		const isDoc = node[PropertySymbol.nodeType] === NodeTypeEnum.documentNode;
 		const scope = isDoc ? (<Document>node).documentElement : node;
 		const groups = this.getSelectorGroups({ window, scope, selector });
+		const cache = UNCACHEABLE_SELECTOR_GROUPS.has(groups) ? NO_CACHE : selectorCache;
 		const items: Element[] = [];
 		const nodeList = new NodeList<Element>(PropertySymbol.illegalConstructor, items);
 
@@ -412,13 +430,15 @@ export default class QuerySelector {
 
 		if (selector === '') {
 			throw new window.DOMException(
-				`Failed to execute 'querySelector' on '${node.constructor.name}': The provided selector is empty.`
+				`Failed to execute 'querySelector' on '${node.constructor.name}': The provided selector is empty.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
 		if (typeof selector === 'function') {
 			throw new window.DOMException(
-				`Failed to execute 'querySelector' on '${node.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'querySelector' on '${node.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
@@ -434,16 +454,17 @@ export default class QuerySelector {
 
 		if (INVALID_SELECTOR_REGEXP.test(selector)) {
 			throw new window.DOMException(
-				`Failed to execute 'querySelector' on '${node.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'querySelector' on '${node.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
-		const cache = node[PropertySymbol.cache].querySelector;
+		const selectorCache = node[PropertySymbol.cache].querySelector;
 		const rootForVersion = this.getVersionRoot(node);
 		const nodeVersion = node[PropertySymbol.subtreeVersion];
 		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
 
-		const cachedResult = cache.get(selector);
+		const cachedResult = selectorCache.get(selector);
 
 		if (cachedResult) {
 			if (
@@ -453,12 +474,13 @@ export default class QuerySelector {
 			) {
 				return cachedResult.result.element;
 			}
-			cache.delete(selector);
+			selectorCache.delete(selector);
 		}
 
 		const isDoc = node[PropertySymbol.nodeType] === NodeTypeEnum.documentNode;
 		const scope = isDoc ? (<Document>node).documentElement : node;
 		const groups = this.getSelectorGroups({ window, scope, selector });
+		const cache = UNCACHEABLE_SELECTOR_GROUPS.has(groups) ? NO_CACHE : selectorCache;
 
 		const isElementOrShadow =
 			node[PropertySymbol.nodeType] === NodeTypeEnum.elementNode ||
@@ -628,7 +650,8 @@ export default class QuerySelector {
 				return null;
 			}
 			throw new window.DOMException(
-				`Failed to execute 'matches' on '${element.constructor.name}': The provided selector is empty.`
+				`Failed to execute 'matches' on '${element.constructor.name}': The provided selector is empty.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
@@ -637,7 +660,8 @@ export default class QuerySelector {
 				return null;
 			}
 			throw new window.DOMException(
-				`Failed to execute 'matches' on '${element.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'matches' on '${element.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
@@ -657,7 +681,8 @@ export default class QuerySelector {
 				return null;
 			}
 			throw new window.DOMException(
-				`Failed to execute 'matches' on '${element.constructor.name}': '${selector}' is not a valid selector.`
+				`Failed to execute 'matches' on '${element.constructor.name}': '${selector}' is not a valid selector.`,
+				DOMExceptionNameEnum.syntaxError
 			);
 		}
 
@@ -689,6 +714,7 @@ export default class QuerySelector {
 			ignoreErrors
 		});
 
+		const cacheResult = cache !== null && !UNCACHEABLE_SELECTOR_GROUPS.has(groups);
 		let matchResult: ISelectorMatch | null = null;
 
 		for (let i = 0, max = groups.length; i < max; i++) {
@@ -704,7 +730,7 @@ export default class QuerySelector {
 			}
 		}
 
-		if (cache) {
+		if (cacheResult) {
 			cache.set(selector, {
 				result: { match: matchResult },
 				docVersion

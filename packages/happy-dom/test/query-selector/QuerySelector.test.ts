@@ -4,8 +4,10 @@ import type Document from '../../src/nodes/document/Document.js';
 import QuerySelectorHTML from './data/QuerySelectorHTML.js';
 import QuerySelectorNthChildHTML from './data/QuerySelectorNthChildHTML.js';
 import type HTMLInputElement from '../../src/nodes/html-input-element/HTMLInputElement.js';
-import { beforeEach, describe, it, expect } from 'vitest';
+import type HTMLOptionElement from '../../src/nodes/html-option-element/HTMLOptionElement.js';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import QuerySelector from '../../src/query-selector/QuerySelector.js';
+import DOMExceptionNameEnum from '../../src/exception/DOMExceptionNameEnum.js';
 
 describe('QuerySelector', () => {
 	let window: Window;
@@ -16,17 +18,61 @@ describe('QuerySelector', () => {
 		document = window.document;
 	});
 
+	describe.each(['ordered_list', 'custom_code_block'])('Tag name "%s" (issue #2619)', (tagName) => {
+		beforeEach(() => {
+			document.body.innerHTML = `
+					<${tagName} class="target"><span></span></${tagName}>
+					<${tagName}></${tagName}>
+					<div></div>
+				`;
+		});
+
+		it('Supports querySelector() with plain, compound and descendant selectors.', () => {
+			const target = document.body.children[0];
+
+			expect(document.querySelector(tagName)).toBe(target);
+			expect(document.body.querySelector(`${tagName}.target`)).toBe(target);
+			expect(document.body.querySelector(`${tagName} > span`)).toBe(target.firstElementChild);
+			expect(document.querySelector(`${tagName}.missing`)).toBeNull();
+		});
+
+		it('Supports querySelectorAll() with tag names containing underscores.', () => {
+			const expected = [document.body.children[0], document.body.children[1]];
+
+			expect(Array.from(document.querySelectorAll(tagName))).toEqual(expected);
+			expect(Array.from(document.body.querySelectorAll(tagName))).toEqual(expected);
+		});
+
+		it('Supports matches() with tag names containing underscores.', () => {
+			const target = document.body.children[0];
+
+			expect(target.matches(tagName)).toBe(true);
+			expect(target.matches(`${tagName}.missing`)).toBe(false);
+			expect(document.body.children[2].matches(tagName)).toBe(false);
+		});
+
+		it('Supports closest() with tag names containing underscores.', () => {
+			const target = document.body.children[0];
+
+			expect(target.firstElementChild!.closest(tagName)).toBe(target);
+			expect(target.closest(tagName)).toBe(target);
+			expect(document.body.children[2].closest(tagName)).toBeNull();
+		});
+	});
+
 	describe('querySelectorAll()', () => {
 		it('Throws an error for invalid selectors.', () => {
 			const container = document.createElement('div');
 			expect(() => container.querySelectorAll(<string>(<unknown>12))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'querySelectorAll' on 'HTMLDivElement': '12' is not a valid selector.`
+					`Failed to execute 'querySelectorAll' on 'HTMLDivElement': '12' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.querySelectorAll(<string>(<unknown>(() => {})))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'querySelectorAll' on 'HTMLDivElement': '() => {}' is not a valid selector.`
+					`Failed to execute 'querySelectorAll' on 'HTMLDivElement': '() => {}' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.querySelectorAll(<string>(<unknown>Symbol('test')))).toThrow(
@@ -35,6 +81,21 @@ describe('QuerySelector', () => {
 				)
 			);
 			expect(() => container.querySelectorAll(<string>(<unknown>true))).not.toThrow();
+		});
+
+		it('Throws a SyntaxError for invalid selectors.', () => {
+			const getName = (fn: () => unknown): string => {
+				try {
+					fn();
+					return 'no throw';
+				} catch (e) {
+					return (<DOMException>e).name;
+				}
+			};
+
+			expect(getName(() => document.querySelectorAll(''))).toBe(DOMExceptionNameEnum.syntaxError);
+			expect(getName(() => document.querySelector('['))).toBe(DOMExceptionNameEnum.syntaxError);
+			expect(getName(() => document.body.matches('!!'))).toBe(DOMExceptionNameEnum.syntaxError);
 		});
 
 		it('Converts selector values to string.', () => {
@@ -105,7 +166,7 @@ describe('QuerySelector', () => {
                         <div class="baa"></div>
                         <div class="bab"></div>
                         <div class="bac"></div>
-                    </div> 
+                    </div>
                     <div class="bb">
                         <div class="bba"></div>
                         <div class="bbb"></div>
@@ -297,7 +358,8 @@ describe('QuerySelector', () => {
 			// Invalid selector ".before:" should throw (colon without pseudo-class name)
 			expect(() => container.querySelectorAll('.before:')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'querySelectorAll' on 'Element': '.before:' is not a valid selector.`
+					`Failed to execute 'querySelectorAll' on 'Element': '.before:' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			// Valid selector with escaped colon should match
@@ -512,6 +574,46 @@ describe('QuerySelector', () => {
 			expect(elements[1] === container.children[0].children[1].children[1]).toBe(true);
 		});
 
+		it('Returns no elements for "[attr1^=""]" with empty value (issue #2506).', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<i attr1=""></i><i attr1="-x"></i>';
+			const elements = container.querySelectorAll('[attr1^=""]');
+
+			expect(elements.length).toBe(0);
+		});
+
+		it('Returns no elements for "[attr1$=""]" with empty value (issue #2506).', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<i attr1=""></i><i attr1="-x"></i>';
+			const elements = container.querySelectorAll('[attr1$=""]');
+
+			expect(elements.length).toBe(0);
+		});
+
+		it('Returns no elements for "[attr1~=""]" with empty value (issue #2506).', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<i attr1=""></i><i attr1="-x"></i>';
+			const elements = container.querySelectorAll('[attr1~=""]');
+
+			expect(elements.length).toBe(0);
+		});
+
+		it('Returns no elements for "[attr1*=""]" with empty value (issue #2506).', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<i attr1=""></i><i attr1="-x"></i>';
+			const elements = container.querySelectorAll('[attr1*=""]');
+
+			expect(elements.length).toBe(0);
+		});
+
+		it('Returns matching elements for "[attr1|=""]" with empty value (issue #2506).', () => {
+			const container = document.createElement('div');
+			container.innerHTML = '<i attr1=""></i><i attr1="-x"></i><i attr1="y"></i>';
+			const elements = container.querySelectorAll('[attr1|=""]');
+
+			expect(elements.length).toBe(2);
+		});
+
 		it('Returns all elements with matching attributes using "[attr1="word1.word2"]".', () => {
 			const container = document.createElement('div');
 			container.innerHTML = QuerySelectorHTML;
@@ -574,6 +676,35 @@ describe('QuerySelector', () => {
 			container.innerHTML = `<div data-value='say "hello"'>Content</div>`;
 
 			const elements = container.querySelectorAll('[data-value=\'say "hello"\']');
+			expect(elements.length).toBe(1);
+			expect(elements[0] === container.children[0]).toBe(true);
+		});
+
+		it('Returns elements with escaped double quotes inside a quoted attribute value.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `<div data-value='say "hi"'>Content</div>`;
+
+			const elements = container.querySelectorAll('[data-value="say \\"hi\\""]');
+			expect(elements.length).toBe(1);
+			expect(elements[0] === container.children[0]).toBe(true);
+		});
+
+		it('Returns elements with escaped single quotes inside a quoted attribute value.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `<div data-value="say 'hi'">Content</div>`;
+
+			const elements = container.querySelectorAll("[data-value='say \\'hi\\'']");
+			expect(elements.length).toBe(1);
+			expect(elements[0] === container.children[0]).toBe(true);
+		});
+
+		it('Returns elements with escaped quotes inside a quoted attribute value without matching unescaped values.', () => {
+			const container = document.createElement('div');
+			container.innerHTML =
+				`<div id="a" data-value='say "hi"'>Content</div>` +
+				`<div id="b" data-value='say hi'>Content</div>`;
+
+			const elements = container.querySelectorAll('[data-value="say \\"hi\\""]');
 			expect(elements.length).toBe(1);
 			expect(elements[0] === container.children[0]).toBe(true);
 		});
@@ -970,6 +1101,30 @@ describe('QuerySelector', () => {
 			expect((<HTMLInputElement>elements[0]).value).toBe('two');
 		});
 
+		it('Returns all option elements matching "option:checked".', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+			<select id="s">
+				<option value="a">a</option>
+				<option value="b">b</option>
+			</select>
+			`;
+			document.body.appendChild(container);
+
+			const optionB = <HTMLOptionElement>container.querySelectorAll('option')[1];
+
+			// Warms the cache for this exact selector string while nothing is selected.
+			expect(container.querySelectorAll("option[value='b']:checked").length).toBe(0);
+
+			optionB.setAttribute('selected', '');
+
+			// Same selector string as above - must reflect the new selection, not a stale cached result.
+			const elements = container.querySelectorAll("option[value='b']:checked");
+
+			expect(elements.length).toBe(1);
+			expect((<HTMLOptionElement>elements[0]).value).toBe('b');
+		});
+
 		it('Returns all elements matching ":disabled".', () => {
 			const container = document.createElement('div');
 			container.innerHTML = `
@@ -1007,6 +1162,211 @@ describe('QuerySelector', () => {
 			expect(elements2[2] === container.children[0].children[4]).toBe(true);
 			expect(elements2[3] === container.children[0].children[4].children[1]).toBe(true);
 			expect(elements2[4] === container.children[0].children[5]).toBe(true);
+		});
+
+		it('Returns descendants of a disabled <fieldset> matching ":disabled", except inside its first <legend>.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<fieldset disabled>
+					<legend><input id="inLegend"></legend>
+					<input id="inFieldset">
+					<div><input id="nestedInFieldset"></div>
+				</fieldset>
+				<input id="outside">
+			`;
+			const elements = container.querySelectorAll(':disabled');
+
+			expect(elements.length).toBe(3);
+			expect(elements[0].tagName).toBe('FIELDSET');
+			expect(elements[1].id).toBe('inFieldset');
+			expect(elements[2].id).toBe('nestedInFieldset');
+		});
+
+		it('Uses the first <legend> child of a disabled <fieldset> even when it is not the first child.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<fieldset disabled>
+					<div><input id="beforeLegend"></div>
+					<legend><input id="inLegend"></legend>
+				</fieldset>
+			`;
+			const elements = container.querySelectorAll(':disabled');
+
+			expect(elements.length).toBe(2);
+			expect(elements[0].tagName).toBe('FIELDSET');
+			expect(elements[1].id).toBe('beforeLegend');
+		});
+
+		it('Does not match ":disabled" for descendants of a <fieldset> without the disabled attribute.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `<fieldset><input id="a"></fieldset>`;
+
+			expect(container.querySelectorAll(':disabled').length).toBe(0);
+		});
+
+		it('Matches ":disabled" and ":enabled" for form-associated custom elements.', () => {
+			window.customElements.define(
+				'form-associated-element',
+				class extends window.HTMLElement {
+					public static formAssociated = true;
+				}
+			);
+			window.customElements.define('plain-element', class extends window.HTMLElement {});
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<form-associated-element id="a" disabled></form-associated-element>
+				<fieldset disabled><form-associated-element id="b"></form-associated-element></fieldset>
+				<form-associated-element id="c"></form-associated-element>
+				<plain-element id="d" disabled></plain-element>
+			`;
+
+			expect(
+				Array.from(container.querySelectorAll('[id]:disabled')).map((element) => element.id)
+			).toEqual(['a', 'b']);
+			expect(
+				Array.from(container.querySelectorAll('[id]:enabled')).map((element) => element.id)
+			).toEqual(['c']);
+		});
+
+		it('Returns all elements matching the ":required" pseudo-class.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<input id="a" required>
+				<input id="b">
+				<select id="c" required></select>
+				<textarea id="d" required></textarea>
+			`;
+			const elements = container.querySelectorAll(':required');
+
+			expect(elements.length).toBe(3);
+			expect(elements[0].id).toBe('a');
+			expect(elements[1].id).toBe('c');
+			expect(elements[2].id).toBe('d');
+		});
+
+		it('Returns all elements matching ":invalid" and ":valid".', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<input id="a" required>
+				<input id="b" required value="filled">
+				<input id="c" required disabled>
+				<div id="d"></div>
+			`;
+
+			const invalid = container.querySelectorAll(':invalid');
+			const valid = container.querySelectorAll(':valid');
+
+			expect(invalid.length).toBe(1);
+			expect(invalid[0].id).toBe('a');
+			expect(valid.length).toBe(1);
+			expect(valid[0].id).toBe('b');
+		});
+
+		it('Does not return cached results for ":invalid" and ":valid" after the value changes.', () => {
+			document.body.innerHTML = `<input id="a" required><textarea id="b" required></textarea>`;
+			const input = <HTMLInputElement>document.getElementById('a');
+			const listener = vi.fn();
+			document.addEventListener('invalid', listener, true);
+
+			expect(document.querySelectorAll(':invalid').length).toBe(2);
+			expect(input.matches(':invalid')).toBe(true);
+
+			input.value = 'filled';
+
+			expect(document.querySelectorAll(':invalid').length).toBe(1);
+			expect(document.querySelector(':invalid')?.id).toBe('b');
+			expect(input.matches(':invalid')).toBe(false);
+			expect(input.matches(':valid')).toBe(true);
+			expect(listener).not.toHaveBeenCalled();
+		});
+
+		it('Returns all elements matching ":enabled" and ":disabled" including fieldset/legend and optgroup inheritance.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<form>
+					<input id="in-ok" />
+					<button id="btn-ok">OK</button>
+					<select id="sel-ok">
+						<optgroup id="og-disabled" disabled>
+							<option id="opt-in-disabled-og">Opt 1</option>
+						</optgroup>
+						<option id="opt-ok">Opt 2</option>
+					</select>
+					<textarea id="ta-ok"></textarea>
+					<fieldset id="fs-disabled" disabled>
+						<legend><input id="in-first-legend" /></legend>
+						<legend><input id="in-second-legend" /></legend>
+						<input id="in-fs-child" />
+					</fieldset>
+					<div id="plain-div"></div>
+				</form>
+			`;
+
+			const enabledIds = Array.from(container.querySelectorAll(':enabled')).map((el) => el.id);
+			const disabledIds = Array.from(container.querySelectorAll(':disabled')).map((el) => el.id);
+
+			expect(enabledIds).toEqual([
+				'in-ok',
+				'btn-ok',
+				'sel-ok',
+				'opt-ok',
+				'ta-ok',
+				'in-first-legend'
+			]);
+			expect(disabledIds).toEqual([
+				'og-disabled',
+				'opt-in-disabled-og',
+				'fs-disabled',
+				'in-second-legend',
+				'in-fs-child'
+			]);
+
+			// Changing fieldset.disabled invalidates querySelectorAll(':enabled') cache
+			(<HTMLFieldSetElement>container.querySelector('#fs-disabled')!).disabled = false;
+			const enabledAfterToggle = Array.from(container.querySelectorAll(':enabled')).map(
+				(el) => el.id
+			);
+			expect(enabledAfterToggle).toContain('fs-disabled');
+			expect(enabledAfterToggle).toContain('in-second-legend');
+			expect(enabledAfterToggle).toContain('in-fs-child');
+		});
+
+		it('Returns all elements matching ":lang()" with inheritance, subtags, wildcards, and empty barrier.', () => {
+			document.body.innerHTML = `
+				<input id="a">
+				<input id="b" disabled>
+				<p id="c" lang="fr">bonjour</p>
+				<div id="en-wrapper" lang="en-US">
+					<span id="d">hi</span>
+					<em id="e" lang="">empty reset</em>
+				</div>
+				<div id="outer-xml">
+					<b id="f">gruezi</b>
+				</div>
+				<span id="g" lang="ena">not-en</span>
+			`;
+			document
+				.getElementById('outer-xml')!
+				.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:lang', 'de-CH');
+
+			const ids = (selector: string): string[] =>
+				Array.from(document.querySelectorAll(selector)).map((el) => el.id);
+
+			expect(ids(':lang(fr)')).toEqual(['c']);
+			expect(ids('span:lang(en)')).toEqual(['d']);
+			expect(ids('#e:lang(en)')).toEqual([]);
+			expect(ids('#f:lang(de)')).toEqual(['f']);
+			expect(ids('#f:lang(*-CH)')).toEqual(['f']);
+			expect(ids(':lang(fr, "en-US")')).toEqual(['c', 'en-wrapper', 'd']);
+			expect(ids('#g:lang(en)')).toEqual([]);
+
+			// Mutating ancestor lang invalidates both querySelectorAll and matches caches
+			const child = document.getElementById('d')!;
+			expect(child.matches(':lang(en)')).toBe(true);
+			child.parentElement!.setAttribute('lang', 'es-ES');
+			expect(child.matches(':lang(en)')).toBe(false);
+			expect(child.matches(':lang(es)')).toBe(true);
+			expect(ids('span:lang(es)')).toEqual(['d']);
 		});
 
 		it('Returns all elements matching "span:not([type=hidden])".', () => {
@@ -1274,6 +1634,23 @@ describe('QuerySelector', () => {
 			expect(elements[0] === container.children[1]).toBe(true);
 		});
 
+		it('Returns all elements matching attribute selectors with the "i" modifier.', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `<span data-kind="CheckBox"></span><span data-kind="checkbox"></span><span data-kind="text"></span>`;
+			const indexes = (selector: string): number[] =>
+				Array.from(container.querySelectorAll(selector)).map((element) =>
+					Array.from(container.children).indexOf(element)
+				);
+
+			expect(indexes('[data-kind="checkbox" i]')).toEqual([0, 1]);
+			expect(indexes("[data-kind='CHECKBOX' i]")).toEqual([0, 1]);
+			expect(indexes('[data-kind="checkbox"i]')).toEqual([0, 1]);
+			expect(indexes('[data-kind="checkbox" I]')).toEqual([0, 1]);
+			expect(indexes('[data-kind=checkbox i]')).toEqual([0, 1]);
+			expect(indexes('[data-kind="checkbox"]')).toEqual([1]);
+			expect(indexes('span:not([data-kind="CHECKBOX" i])')).toEqual([2]);
+		});
+
 		it('Returns all elements matching ":nth-child(odd)".', () => {
 			const container = document.createElement('div');
 			container.innerHTML = QuerySelectorNthChildHTML;
@@ -1381,8 +1758,8 @@ describe('QuerySelector', () => {
 			const span = <HTMLElement>document.querySelector('span.class1');
 			const div = <HTMLElement>document.querySelector('div.class1');
 
-			expect(document.querySelectorAll(':focus')[0]).toBe(document.body);
-			expect(document.querySelectorAll(':focus-visible')[0]).toBe(document.body);
+			expect(document.querySelectorAll(':focus')[0]).toBe(undefined);
+			expect(document.querySelectorAll(':focus-visible')[0]).toBe(undefined);
 
 			span.focus();
 
@@ -1393,6 +1770,35 @@ describe('QuerySelector', () => {
 
 			expect(document.querySelectorAll(':focus')[0]).toBe(div);
 			expect(document.querySelectorAll(':focus-visible')[0]).toBe(div);
+		});
+
+		it('Returns elements for selector with CSS pseudo ":focus-within"', () => {
+			document.body.innerHTML = QuerySelectorHTML;
+			const outerDiv = <HTMLElement>document.querySelector('div.class1');
+			const innerDiv = <HTMLElement>document.querySelector('div.class1 > div.class1');
+			const span = <HTMLElement>document.querySelector('span.class1');
+
+			// Nothing is focused, so nothing matches, although document.activeElement falls back to <body>.
+			expect(Array.from(document.querySelectorAll(':focus-within'))).toEqual([]);
+
+			span.focus();
+
+			expect(Array.from(document.querySelectorAll(':focus-within'))).toEqual([
+				document.documentElement,
+				document.body,
+				outerDiv,
+				innerDiv,
+				span
+			]);
+
+			innerDiv.focus();
+
+			expect(Array.from(document.querySelectorAll(':focus-within'))).toEqual([
+				document.documentElement,
+				document.body,
+				outerDiv,
+				innerDiv
+			]);
 		});
 
 		it('Returns element matching selector with CSS pseudo ":has()"', () => {
@@ -1459,12 +1865,14 @@ describe('QuerySelector', () => {
 			const container = document.createElement('div');
 			expect(() => container.querySelectorAll('.test,.test-2,')).toThrow(
 				new window.DOMException(
-					"Failed to execute 'querySelectorAll' on 'Element': '.test,.test-2,' is not a valid selector."
+					"Failed to execute 'querySelectorAll' on 'Element': '.test,.test-2,' is not a valid selector.",
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.querySelectorAll('.test.,,test-2')).toThrow(
 				new window.DOMException(
-					"Failed to execute 'querySelectorAll' on 'Element': '.test.,,test-2' is not a valid selector."
+					"Failed to execute 'querySelectorAll' on 'Element': '.test.,,test-2' is not a valid selector.",
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 		});
@@ -1531,7 +1939,7 @@ describe('QuerySelector', () => {
 
 			div.innerHTML = `
 				<span>loremipsum</span>
-				<a href="/123">normal link</a>                        
+				<a href="/123">normal link</a>
 				<a href="javascript:void(0)">void</a>
 			`;
 
@@ -1541,13 +1949,60 @@ describe('QuerySelector', () => {
 			expect(normalLinks.length).toBe(1);
 		});
 
+		it('Returns all elements for a pseudo selector with round brackets inside quoted attribute values (issue #2077)', () => {
+			const div = document.createElement('div');
+
+			div.innerHTML = `
+				<span id="a" attr2="other" attr3="(val3)"></span>
+				<span id="b" attr2="val2" attr3="(val3)"></span>
+				<span id="c" attr2="other" attr3="val3"></span>
+				<span id="d" class="x" title="x)"></span>
+				<span id="e" class="y" title="x)"></span>
+				<span id="f" class="z" title="x)"></span>
+				<span id="g" data-a=")" class="k"></span>
+				<span id="h" data-a=")"></span>
+			`;
+
+			const ids = (selector: string): string[] =>
+				Array.from(div.querySelectorAll(selector)).map((element) => element.id);
+
+			// The selector from the issue.
+			expect(ids(':not([attr2="val2"])[attr3="(val3)"]')).toEqual(['a']);
+			expect(ids(":not([attr2='val2'])[attr3='(val3)']")).toEqual(['a']);
+
+			// Quoted round brackets before the pseudo selector.
+			expect(ids('[data-a=")"]:not(.k)')).toEqual(['h']);
+			expect(ids("[data-a=')']:not(.k)")).toEqual(['h']);
+
+			// Quoted round brackets after a pseudo selector with a selector list.
+			expect(ids(':is(.x, .y)[title="x)"]')).toEqual(['d', 'e']);
+
+			// Quoted round brackets inside the pseudo selector arguments.
+			expect(ids(':not([data-a=")"])[title="x)"]')).toEqual(['d', 'e', 'f']);
+			expect(ids(':not([attr3="(val3)"]):not([attr3="val3"])[attr2]')).toEqual([]);
+			expect(ids(':not([attr3="(val3)"])[attr3]')).toEqual(['c']);
+
+			// Nested pseudo selectors.
+			expect(ids(':not(:is(.x, [data-a=")"]))[title="x)"]')).toEqual(['e', 'f']);
+			expect(ids('span:not(:is(.x, .y)):not([attr3="(val3)"])[title="x)"]')).toEqual(['f']);
+		});
+
+		it('Throws an error for a pseudo selector with a missing end parenthesis after a quoted round bracket', () => {
+			const div = document.createElement('div');
+
+			expect(() => div.querySelectorAll(':not([data-a=")"]')).toThrow();
+			expect(() => div.querySelectorAll(':not([data-a="("]')).toThrow();
+			expect(() => div.querySelectorAll(':not([data-a=")"])[title="x"]:is(')).toThrow();
+			expect(() => div.querySelectorAll(':not()')).toThrow();
+		});
+
 		it('Returns all elements for pseudo selector ":scope"', () => {
 			const div = document.createElement('div');
 
 			div.innerHTML = `
                 <span>Span 1</span>
                 <span>Span 2</span>
-                <a>Link 1</a>                        
+                <a>Link 1</a>
                 <a>Link 2</a>
             `;
 
@@ -1615,6 +2070,57 @@ describe('QuerySelector', () => {
 			);
 		});
 
+		it("Doesn't match the shadow host of a shadow root with selectors other than :host (#2554)", () => {
+			const outer = document.createElement('section');
+			outer.className = 'outer';
+			const host = document.createElement('div');
+			host.id = 'host';
+			host.setAttribute('my-attr', 'value');
+			outer.appendChild(host);
+			document.body.appendChild(outer);
+			const shadowRoot = host.attachShadow({ mode: 'open' });
+			const span = document.createElement('span');
+			span.className = 'shadow-span';
+			shadowRoot.appendChild(span);
+
+			expect(shadowRoot.querySelectorAll('#host .shadow-span').length).toBe(0);
+			expect(shadowRoot.querySelectorAll('div .shadow-span').length).toBe(0);
+			expect(shadowRoot.querySelectorAll('[my-attr] .shadow-span').length).toBe(0);
+			expect(shadowRoot.querySelectorAll('.outer .shadow-span').length).toBe(0);
+			expect(shadowRoot.querySelectorAll('div:host .shadow-span').length).toBe(0);
+			expect(shadowRoot.querySelectorAll(':host > .shadow-span')[0]).toBe(span);
+			expect(shadowRoot.querySelectorAll(':host-context(#host) .shadow-span')[0]).toBe(span);
+		});
+
+		it('Supports line breaks and tabs as whitespace inside the arguments of a pseudo selector.', () => {
+			const container = document.createElement('div');
+			container.innerHTML =
+				'<div class="a"><span class="b"></span><span class="c"></span><span class="d"></span></div>';
+
+			const classNames = (selector: string): Array<string> =>
+				Array.from(container.querySelectorAll(selector)).map((element) => element.className);
+
+			for (const whitespace of ['\n', '\r\n', '\t']) {
+				expect(classNames(`.a > :not(${whitespace}.b,${whitespace}.c${whitespace})`)).toEqual([
+					'd'
+				]);
+				expect(classNames(`.a > :is(${whitespace}.b,${whitespace}.d${whitespace})`)).toEqual([
+					'b',
+					'd'
+				]);
+				expect(classNames(`.a > :where(${whitespace}.c${whitespace})`)).toEqual(['c']);
+				expect(classNames(`:has(${whitespace}>${whitespace}.d${whitespace})`)).toEqual(['a']);
+				expect(
+					classNames(`.a > :nth-child(${whitespace}2n${whitespace}+${whitespace}1${whitespace})`)
+				).toEqual(['b', 'd']);
+				expect(
+					classNames(
+						`.a > :nth-child(${whitespace}n${whitespace}+${whitespace}1${whitespace}of${whitespace}.c)`
+					)
+				).toEqual(['c']);
+			}
+		});
+
 		describe('Issue #1912: CSS attribute selector with capital letters', () => {
 			it('Should match attribute selectors case-insensitively for HTML elements.', () => {
 				const container = document.createElement('div');
@@ -1656,6 +2162,54 @@ describe('QuerySelector', () => {
 				expect(xmlDoc.querySelectorAll('[name="jane"]').length).toBe(1);
 			});
 		});
+
+		describe('Issue #2550: Escaped characters in tag names', () => {
+			it('Matches an element whose tag name contains an escaped colon.', () => {
+				const container = document.createElement('div');
+				container.innerHTML =
+					'<q:template><span id="inner"></span></q:template><span id="outer"></span>';
+
+				expect(container.querySelector('q\\:template')).not.toBeNull();
+				expect(container.querySelector('q\\:template')!.tagName).toBe('Q:TEMPLATE');
+				expect(container.querySelectorAll('q\\:template')[0]).not.toBeNull();
+			});
+
+			it('Supports closest() with an escaped character in the tag name.', () => {
+				const container = document.createElement('div');
+				container.innerHTML =
+					'<q:template><span id="inner"></span></q:template><span id="outer"></span>';
+
+				expect(container.querySelector('#inner')!.closest('q\\:template')).not.toBeNull();
+				expect(container.querySelector('#inner')!.closest('q\\:template')!.tagName).toBe(
+					'Q:TEMPLATE'
+				);
+				expect(container.querySelector('#outer')!.closest('q\\:template')).toBeNull();
+			});
+
+			it('Supports descendant selectors when the tag name is escaped.', () => {
+				const container = document.createElement('div');
+				container.innerHTML =
+					'<q:template><span id="inner"></span></q:template><span id="outer"></span>';
+
+				expect(container.querySelectorAll('q\\:template span').length).toBe(1);
+			});
+
+			it('Matches escaped regular tag names.', () => {
+				const container = document.createElement('div');
+				container.innerHTML = '<div class="test"><span></span></div>';
+
+				expect(container.querySelector('di\\v')).not.toBeNull();
+				expect(container.querySelector('di\\v')!.className).toBe('test');
+			});
+
+			it('Matches escaped namespaced tag names such as svg:rect.', () => {
+				const container = document.createElement('div');
+				container.innerHTML = '<svg:rect></svg:rect>';
+
+				expect(container.querySelector('svg\\:rect')).not.toBeNull();
+				expect(container.querySelector('svg\\:rect')!.tagName).toBe('SVG:RECT');
+			});
+		});
 	});
 
 	describe('querySelector()', () => {
@@ -1663,12 +2217,14 @@ describe('QuerySelector', () => {
 			const container = document.createElement('div');
 			expect(() => container.querySelector(<string>(<unknown>12))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'querySelector' on 'HTMLDivElement': '12' is not a valid selector.`
+					`Failed to execute 'querySelector' on 'HTMLDivElement': '12' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.querySelector(<string>(<unknown>(() => {})))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'querySelector' on 'HTMLDivElement': '() => {}' is not a valid selector.`
+					`Failed to execute 'querySelector' on 'HTMLDivElement': '() => {}' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.querySelector(<string>(<unknown>Symbol('test')))).toThrow(
@@ -1862,6 +2418,38 @@ describe('QuerySelector', () => {
 			expect(div.querySelector('#\\:id\\:') === div2).toBe(true);
 		});
 
+		it('Returns an element by ID when using CSS.escape() on an ID starting with a digit.', () => {
+			const container = document.createElement('div');
+			const child = document.createElement('span');
+			const id = '97e356d3-601d-42ca-9c13-3446228274ac';
+			child.id = id;
+			container.appendChild(child);
+
+			const result = container.querySelector(`#${window.CSS.escape(id)}`);
+			expect(result === child).toBe(true);
+		});
+
+		it('Returns an element by ID with a hex escape sequence in the selector.', () => {
+			const container = document.createElement('div');
+			const child = document.createElement('span');
+			child.id = '0abc';
+			container.appendChild(child);
+
+			// CSS.escape('0abc') produces '\\30 abc'
+			const result = container.querySelector('#\\30 abc');
+			expect(result === child).toBe(true);
+		});
+
+		it('Returns an element by class name with a hex escape sequence in the selector.', () => {
+			const container = document.createElement('div');
+			const child = document.createElement('span');
+			child.className = '0abc';
+			container.appendChild(child);
+
+			const result = container.querySelector('.\\30 abc');
+			expect(result === child).toBe(true);
+		});
+
 		it('Does not find input with selector of input:not([list])[type="search"]', () => {
 			const div = document.createElement('div');
 			const input = document.createElement('input');
@@ -1888,11 +2476,11 @@ describe('QuerySelector', () => {
 
 		it('Returns SVG elements', () => {
 			document.body.innerHTML = `<svg width="3955.829" height="880" viewBox="0 0 3955.829 880" xmlns="http://www.w3.org/2000/svg" id="id_svg_model">
-                <g id="svgGroup" stroke-linecap="round" fill-rule="evenodd" font-size="9pt" 
+                <g id="svgGroup" stroke-linecap="round" fill-rule="evenodd" font-size="9pt"
                     stroke="#000" stroke-width="0.25mm" fill="none" style="stroke:#000;stroke-width:0.25mm;fill:none"
                 >
-                    <path d="M 0 0 L 0 880 L 1272.697 880 A 80 80 0 0 0 1350.647 817.996 L 1416.442 533.006 A 120 120 0 0 1 1533.367 440 L 1977.914 440 L 2422.462 440 A 120 120 0 0 1 2539.386 533.006 
-                        L 2605.182 817.996 A 80 80 0 0 0 2683.131 880 L 3955.829 880 L 3955.829 0" 
+                    <path d="M 0 0 L 0 880 L 1272.697 880 A 80 80 0 0 0 1350.647 817.996 L 1416.442 533.006 A 120 120 0 0 1 1533.367 440 L 1977.914 440 L 2422.462 440 A 120 120 0 0 1 2539.386 533.006
+                        L 2605.182 817.996 A 80 80 0 0 0 2683.131 880 L 3955.829 880 L 3955.829 0"
                         vector-effect="non-scaling-stroke">
                     </path>
                     <unknown></unknown>
@@ -2057,8 +2645,8 @@ describe('QuerySelector', () => {
 			const span = <HTMLElement>document.querySelector('span.class1');
 			const div = <HTMLElement>document.querySelector('div.class1');
 
-			expect(document.querySelector(':focus')).toBe(document.body);
-			expect(document.querySelector(':focus-visible')).toBe(document.body);
+			expect(document.querySelector(':focus')).toBe(null);
+			expect(document.querySelector(':focus-visible')).toBe(null);
 
 			span.focus();
 
@@ -2069,6 +2657,20 @@ describe('QuerySelector', () => {
 
 			expect(document.querySelector(':focus')).toBe(div);
 			expect(document.querySelector(':focus-visible')).toBe(div);
+		});
+
+		it('Returns element for selector with CSS pseudo ":focus-within"', () => {
+			document.body.innerHTML = QuerySelectorHTML;
+			const span = <HTMLElement>document.querySelector('span.class1');
+
+			expect(document.querySelector('span:focus-within')).toBe(null);
+
+			span.focus();
+
+			expect(document.querySelector(':focus-within')).toBe(document.documentElement);
+			expect(document.querySelector('div:focus-within')).toBe(document.querySelector('div.class1'));
+			expect(document.querySelector('span:focus-within')).toBe(span);
+			expect(document.querySelector('h1:focus-within')).toBe(null);
 		});
 
 		it('Handles class names with line breaks', () => {
@@ -2123,7 +2725,7 @@ describe('QuerySelector', () => {
 			div.innerHTML = `
                 <span>Span 1</span>
                 <span>Span 2</span>
-                <a>Link 1</a>                        
+                <a>Link 1</a>
                 <a>Link 2</a>
             `;
 
@@ -2174,6 +2776,19 @@ describe('QuerySelector', () => {
 				shadowSpan
 			);
 		});
+
+		it("Doesn't match the shadow host of a shadow root with selectors other than :host (#2554)", () => {
+			const host = document.createElement('div');
+			host.id = 'host';
+			document.body.appendChild(host);
+			const shadowRoot = host.attachShadow({ mode: 'open' });
+			const span = document.createElement('span');
+			span.className = 'shadow-span';
+			shadowRoot.appendChild(span);
+
+			expect(shadowRoot.querySelector('#host .shadow-span')).toBe(null);
+			expect(shadowRoot.querySelector(':host .shadow-span')).toBe(span);
+		});
 	});
 
 	describe('matches()', () => {
@@ -2181,12 +2796,14 @@ describe('QuerySelector', () => {
 			const container = document.createElement('div');
 			expect(() => container.matches(<string>(<unknown>12))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': '12' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': '12' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.matches(<string>(<unknown>(() => {})))).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': '() => {}' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': '() => {}' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => container.matches(<string>(<unknown>Symbol('test')))).toThrow(
@@ -2315,33 +2932,83 @@ describe('QuerySelector', () => {
 			expect(div.matches(':focus-visible')).toBe(true);
 		});
 
+		it('Returns true for selector with CSS pseudo ":focus-within"', () => {
+			document.body.innerHTML = QuerySelectorHTML;
+			const outerDiv = <HTMLElement>document.querySelector('div.class1');
+			const innerDiv = <HTMLElement>document.querySelector('div.class1 > div.class1');
+			const spans = <HTMLElement[]>Array.from(document.querySelectorAll('span.class1'));
+			const heading = <HTMLElement>document.querySelector('h1');
+
+			expect(outerDiv.matches(':focus-within')).toBe(false);
+			expect(spans[0].matches(':focus-within')).toBe(false);
+
+			spans[0].focus();
+
+			expect(spans[0].matches(':focus-within')).toBe(true);
+			expect(innerDiv.matches(':focus-within')).toBe(true);
+			expect(outerDiv.matches(':focus-within')).toBe(true);
+			expect(outerDiv.matches('div:focus-within > div:focus-within')).toBe(false);
+			expect(innerDiv.matches('div:focus-within > div:focus-within')).toBe(true);
+			expect(spans[1].matches(':focus-within')).toBe(false);
+			expect(heading.matches(':focus-within')).toBe(false);
+
+			spans[0].blur();
+
+			expect(spans[0].matches(':focus-within')).toBe(false);
+			expect(outerDiv.matches(':focus-within')).toBe(false);
+		});
+
+		it('Returns true for selector with CSS pseudo ":focus-within" on ancestors of a shadow host with focus inside its shadow root', () => {
+			const host = document.createElement('div');
+			const wrapper = document.createElement('div');
+			const button = document.createElement('button');
+
+			wrapper.appendChild(button);
+			host.attachShadow({ mode: 'open' }).appendChild(wrapper);
+			document.body.appendChild(host);
+
+			expect(host.matches(':focus-within')).toBe(false);
+			expect(wrapper.matches(':focus-within')).toBe(false);
+
+			button.focus();
+
+			expect(wrapper.matches(':focus-within')).toBe(true);
+			expect(host.matches(':focus-within')).toBe(true);
+			expect(document.body.matches(':focus-within')).toBe(true);
+		});
+
 		it('Throws an error when providing an invalid selector', () => {
 			const div = document.createElement('div');
 			div.innerHTML = '<div class="foo"></div>';
 			const element = div.children[0];
 			expect(() => element.matches('1')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': '1' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': '1' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => element.matches(':not')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': ':not' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': ':not' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => element.matches(':is')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': ':is' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': ':is' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => element.matches(':where')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': ':where' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': ':where' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 			expect(() => element.matches('div:not')).toThrow(
 				new window.DOMException(
-					`Failed to execute 'matches' on 'HTMLDivElement': 'div:not' is not a valid selector.`
+					`Failed to execute 'matches' on 'HTMLDivElement': 'div:not' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
 				)
 			);
 		});
@@ -2436,7 +3103,7 @@ describe('QuerySelector', () => {
 			div.innerHTML = `
                 <span>Span 1</span>
                 <span>Span 2</span>
-                <a>Link 1</a>                        
+                <a>Link 1</a>
                 <a>Link 2</a>
             `;
 
@@ -2457,6 +3124,30 @@ describe('QuerySelector', () => {
 			expect(div.matches(':root')).toBe(false);
 		});
 
+		it('Matches element for pseudo selector ":empty" for #2443', () => {
+			const div = document.createElement('div');
+
+			div.innerHTML = `
+                <span></span>
+                <span><!-- Comment --></span>
+                <span>Text</span>
+                <span> </span>
+                <span><b></b></span>
+            `;
+
+			expect(div.children[0].matches(':empty')).toBe(true);
+			expect(div.children[1].matches(':empty')).toBe(true);
+			expect(div.children[2].matches(':empty')).toBe(false);
+			expect(div.children[3].matches(':empty')).toBe(false);
+			expect(div.children[4].matches(':empty')).toBe(false);
+
+			const span = document.createElement('span');
+
+			span.appendChild(document.createTextNode(''));
+
+			expect(span.matches(':empty')).toBe(true);
+		});
+
 		it('Matches unicode characters for #2034', () => {
 			// Apostrophe in double-quoted attribute value
 			document.body.innerHTML = `
@@ -2472,6 +3163,21 @@ describe('QuerySelector', () => {
 			// Test 3: Simple ID (control test)
 			document.body.innerHTML = `<div id="simple"></div>`;
 			expect(!!document.querySelector('[id="simple"]')).toBe(true);
+		});
+
+		it('Matches an open popover', () => {
+			const container = document.createElement('div');
+			container.popover = 'auto';
+
+			expect(container.matches(':popover-open')).toBe(false);
+
+			container.showPopover();
+
+			expect(container.matches(':popover-open')).toBe(true);
+
+			container.hidePopover();
+
+			expect(container.matches(':popover-open')).toBe(false);
 		});
 
 		it('Matches an element inside a shadow root of a custom element', () => {
@@ -2569,6 +3275,35 @@ describe('QuerySelector', () => {
 			expect(Array.from(document.querySelectorAll('[data-x] > span'))).toEqual([c]);
 			expect(Array.from(document.querySelectorAll('[data-x] > div'))).toEqual([b]);
 			expect(Array.from(document.querySelectorAll('[data-x] > *'))).toEqual([b, c]);
+		});
+
+		it("Doesn't match the shadow host of a shadow root with selectors other than :host (#2554)", () => {
+			const host = document.createElement('div');
+			host.id = 'host';
+			document.body.appendChild(host);
+			const shadowRoot = host.attachShadow({ mode: 'open' });
+			const span = document.createElement('span');
+			span.className = 'shadow-span';
+			shadowRoot.appendChild(span);
+
+			expect(span.matches('#host .shadow-span')).toBe(false);
+			expect(span.matches(':host .shadow-span')).toBe(true);
+		});
+
+		it('Throws DOMException for invalid ":lang" pseudo-class arguments.', () => {
+			const div = document.createElement('div');
+			div.innerHTML = '<span lang="en"></span>';
+			const span = div.firstElementChild!;
+
+			expect(() => span.matches(':lang')).toThrow(
+				new window.DOMException(
+					`Failed to execute 'matches' on 'HTMLSpanElement': ':lang' is not a valid selector.`,
+					DOMExceptionNameEnum.syntaxError
+				)
+			);
+			expect(() => div.querySelectorAll(':lang()')).toThrow(window.DOMException);
+			expect(() => span.matches(':lang(123)')).toThrow(window.DOMException);
+			expect(() => span.matches(':lang(,en)')).toThrow(window.DOMException);
 		});
 	});
 });

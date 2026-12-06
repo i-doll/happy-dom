@@ -3,12 +3,42 @@ import EventTarget from '../../event/EventTarget.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import CSSStyleDeclaration from '../../css/declaration/CSSStyleDeclaration.js';
 import PointerEvent from '../../event/events/PointerEvent.js';
+import MouseEvent from '../../event/events/MouseEvent.js';
+import EventPhaseEnum from '../../event/EventPhaseEnum.js';
 import NodeTypeEnum from '../node/NodeTypeEnum.js';
 import type Event from '../../event/Event.js';
 import HTMLElementUtility from './HTMLElementUtility.js';
 import DOMStringMap from '../../dom/DOMStringMap.js';
 import type Attr from '../attr/Attr.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
+import ElementInternals from '../../element-internals/ElementInternals.js';
+import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
+import type File from '../../file/File.js';
+import type FormData from '../../form-data/FormData.js';
+import ToggleEvent from '../../event/events/ToggleEvent.js';
+
+const HIDDEN_UNTIL_FOUND = 'until-found';
+
+/**
+ * Tag names of form controls that don't dispatch a click event when the click() method is called on a disabled element.
+ *
+ * Note that "fieldset" is not part of the list, as browsers dispatch the event for a disabled fieldset element.
+ */
+const DISABLEABLE_FORM_CONTROLS = new Set([
+	'BUTTON',
+	'INPUT',
+	'OPTGROUP',
+	'OPTION',
+	'SELECT',
+	'TEXTAREA'
+]);
+
+/**
+ * Tag names of form controls that are also disabled by a disabled <fieldset> ancestor.
+ *
+ * @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-disabled
+ */
+const FIELDSET_DISABLEABLE_FORM_CONTROLS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA']);
 
 /**
  * HTML Element.
@@ -20,6 +50,7 @@ export default class HTMLElement extends Element {
 	// Public properties
 	public declare cloneNode: (deep?: boolean) => HTMLElement;
 	public static observedAttributes?: string[];
+	public static formAssociated?: boolean;
 
 	// Internal properties
 	public declare [PropertySymbol.accessKey]: string;
@@ -34,6 +65,10 @@ export default class HTMLElement extends Element {
 	public declare [PropertySymbol.style]: CSSStyleDeclaration | null;
 	public declare [PropertySymbol.dataset]: DOMStringMap | null;
 	public declare [PropertySymbol.customElementDefineCallback]: (() => void) | null;
+	public declare [PropertySymbol.formAssociated]: boolean;
+	public declare [PropertySymbol.internalsFormValue]: File | string | FormData | null;
+	public declare [PropertySymbol.elementInternals]: ElementInternals | null;
+	public declare [PropertySymbol.popoverOpen]: boolean;
 
 	/**
 	 * Constructor.
@@ -60,12 +95,28 @@ export default class HTMLElement extends Element {
 
 	/* eslint-disable jsdoc/require-jsdoc */
 
+	public get onbeforetoggle(): ((event: Event) => void) | null {
+		return ElementEventAttributeUtility.getEventListener(this, 'onbeforetoggle');
+	}
+
+	public set onbeforetoggle(value: ((event: Event) => void) | null) {
+		this[PropertySymbol.propertyEventListeners].set('onbeforetoggle', value);
+	}
+
 	public get oncancel(): ((event: Event) => void) | null {
 		return ElementEventAttributeUtility.getEventListener(this, 'oncancel');
 	}
 
 	public set oncancel(value: ((event: Event) => void) | null) {
 		this[PropertySymbol.propertyEventListeners].set('oncancel', value);
+	}
+
+	public get ontoggle(): ((event: Event) => void) | null {
+		return ElementEventAttributeUtility.getEventListener(this, 'ontoggle');
+	}
+
+	public set ontoggle(value: ((event: Event) => void) | null) {
+		this[PropertySymbol.propertyEventListeners].set('ontoggle', value);
 	}
 
 	public get onerror(): ((event: Event) => void) | null {
@@ -683,6 +734,7 @@ export default class HTMLElement extends Element {
 		}
 
 		let result = '';
+		let whiteSpace: string | null = null;
 
 		for (const childNode of this[PropertySymbol.nodeArray]) {
 			if (childNode[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
@@ -722,7 +774,22 @@ export default class HTMLElement extends Element {
 					}
 				}
 			} else if (childNode[PropertySymbol.nodeType] === NodeTypeEnum.textNode) {
-				result += childNode.textContent.replace(/[\n\r]/, '');
+				whiteSpace ??= this[PropertySymbol.window].getComputedStyle(this).whiteSpace;
+				const text = childNode.textContent.replace(/\r\n?/g, '\n');
+
+				switch (whiteSpace) {
+					case 'pre':
+					case 'pre-wrap':
+					case 'break-spaces':
+						result += text;
+						break;
+					case 'pre-line':
+						result += text.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/[ \t]+/g, ' ');
+						break;
+					default:
+						result += text.replace(/[ \t\n\f]+/g, ' ');
+						break;
+				}
 			}
 		}
 
@@ -742,14 +809,16 @@ export default class HTMLElement extends Element {
 			this.removeChild(childNodes[0]);
 		}
 
-		const texts = text.split(/[\n\r]/);
+		const texts = text.split(/\r\n|\n|\r/);
 		const ownerDocument = this[PropertySymbol.ownerDocument];
 
 		for (let i = 0, max = texts.length; i < max; i++) {
 			if (i !== 0) {
 				this.appendChild(ownerDocument.createElement('br'));
 			}
-			this.appendChild(ownerDocument.createTextNode(texts[i]));
+			if (texts[i]) {
+				this.appendChild(ownerDocument.createTextNode(texts[i]));
+			}
 		}
 	}
 
@@ -776,7 +845,7 @@ export default class HTMLElement extends Element {
 			);
 		}
 
-		const texts = text.split(/[\n\r]/);
+		const texts = text.split(/\r\n|\n|\r/);
 
 		for (let i = 0, max = texts.length; i < max; i++) {
 			if (i !== 0) {
@@ -785,10 +854,12 @@ export default class HTMLElement extends Element {
 					this
 				);
 			}
-			this[PropertySymbol.parentNode].insertBefore(
-				this[PropertySymbol.ownerDocument].createTextNode(texts[i]),
-				this
-			);
+			if (texts[i] || max === 1) {
+				this[PropertySymbol.parentNode].insertBefore(
+					this[PropertySymbol.ownerDocument].createTextNode(texts[i]),
+					this
+				);
+			}
 		}
 
 		this[PropertySymbol.parentNode].removeChild(this);
@@ -851,24 +922,32 @@ export default class HTMLElement extends Element {
 	}
 
 	/**
-	 * Returns hidden.
+	 * Returns the enumerated "hidden" state: `false` when absent, `"until-found"` for the
+	 * hidden-until-found state, `true` for any other value.
 	 *
 	 * @returns Hidden.
 	 */
-	public get hidden(): boolean {
-		return this.getAttribute('hidden') !== null;
+	public get hidden(): boolean | string {
+		const value = this.getAttribute('hidden');
+		if (value === null) {
+			return false;
+		}
+		return value.toLowerCase() === HIDDEN_UNTIL_FOUND ? HIDDEN_UNTIL_FOUND : true;
 	}
 
 	/**
-	 * Returns hidden.
+	 * Sets the "hidden" state. `"until-found"` sets the hidden-until-found state,
+	 * other truthy values set the plain hidden state, falsy values remove the attribute.
 	 *
 	 * @param hidden Hidden.
 	 */
-	public set hidden(hidden: boolean) {
-		if (!hidden) {
-			this.removeAttribute('hidden');
-		} else {
+	public set hidden(hidden: boolean | string) {
+		if (typeof hidden === 'string' && hidden.toLowerCase() === HIDDEN_UNTIL_FOUND) {
+			this.setAttribute('hidden', HIDDEN_UNTIL_FOUND);
+		} else if (hidden) {
 			this.setAttribute('hidden', '');
+		} else {
+			this.removeAttribute('hidden');
 		}
 	}
 
@@ -943,8 +1022,6 @@ export default class HTMLElement extends Element {
 			case '':
 			case 'auto':
 				return 'auto';
-			case 'manual':
-				return 'manual';
 			default:
 				return 'manual';
 		}
@@ -964,9 +1041,191 @@ export default class HTMLElement extends Element {
 	}
 
 	/**
+	 * Returns translate.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/dom.html#the-translate-attribute
+	 * @returns Translate.
+	 */
+	public get translate(): boolean {
+		const translateAttr = this.getAttribute('translate');
+
+		if (translateAttr !== null) {
+			const translateAttrLower = translateAttr.toLowerCase();
+
+			if (translateAttrLower === '' || translateAttrLower === 'yes') {
+				return true;
+			}
+
+			if (translateAttrLower === 'no') {
+				return false;
+			}
+		}
+
+		// Inherit state: missing value default, invalid value default
+		if (this === this.ownerDocument.documentElement) {
+			return true;
+		}
+
+		return this.parentElement ? this.parentElement.translate : false;
+	}
+
+	/**
+	 * Sets translate.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/dom.html#the-translate-attribute
+	 * @param value Value.
+	 */
+	public set translate(value: boolean) {
+		this.setAttribute('translate', value ? 'yes' : 'no');
+	}
+
+	/**
+	 * Hides a popover element (i.e., one that has a valid popover attribute).
+	 */
+	public hidePopover(): void {
+		if (this.popover === null) {
+			return;
+		}
+
+		if (!this[PropertySymbol.popoverOpen]) {
+			throw new this[PropertySymbol.window].DOMException(
+				'Popover already hidden',
+				DOMExceptionNameEnum.invalidStateError
+			);
+		}
+
+		if (
+			!this.dispatchEvent(
+				new ToggleEvent('beforetoggle', {
+					bubbles: false,
+					composed: false,
+					cancelable: true,
+					oldState: 'open',
+					newState: 'closed'
+				})
+			)
+		) {
+			return;
+		}
+
+		this[PropertySymbol.popoverOpen] = false;
+		this[PropertySymbol.clearCache]();
+
+		this.dispatchEvent(
+			new ToggleEvent('toggle', {
+				bubbles: false,
+				composed: false,
+				cancelable: false,
+				oldState: 'open',
+				newState: 'closed'
+			})
+		);
+	}
+
+	/**
+	 * Shows a popover element (i.e., one that has a valid popover attribute).
+	 *
+	 * @param options
+	 * @param options.source
+	 */
+	public showPopover(options?: { source?: HTMLElement | null }): void {
+		if (this.popover === null) {
+			return;
+		}
+
+		if (this[PropertySymbol.popoverOpen]) {
+			throw new this[PropertySymbol.window].DOMException(
+				'Popover already open',
+				DOMExceptionNameEnum.invalidStateError
+			);
+		}
+
+		if (
+			!this.dispatchEvent(
+				new ToggleEvent('beforetoggle', {
+					bubbles: false,
+					composed: false,
+					cancelable: true,
+					oldState: 'closed',
+					newState: 'open',
+					source: options?.source ?? null
+				})
+			)
+		) {
+			return;
+		}
+
+		HTMLElementUtility.maybeCloseOtherAutoPopovers(this);
+
+		this[PropertySymbol.popoverOpen] = true;
+		this[PropertySymbol.clearCache]();
+
+		this.dispatchEvent(
+			new ToggleEvent('toggle', {
+				bubbles: false,
+				composed: false,
+				cancelable: false,
+				oldState: 'closed',
+				newState: 'open'
+			})
+		);
+	}
+
+	/**
+	 * Toggles a popover element (i.e., one that has a valid popover attribute)
+	 * between the hidden and showing states.
+	 *
+	 * @param options If a boolean, true to show the popover and false to hide it.
+	 * If an object, the force property can be used to force the popover to show
+	 * or hide regardless of its current state, and the source property can be
+	 * used to specify the source element that triggered the toggle.
+	 * @returns True if the popover is showing, false otherwise.
+	 */
+	public togglePopover(
+		options?: boolean | { force?: boolean; source?: HTMLElement | null }
+	): boolean {
+		if (this.popover === null) {
+			return false;
+		}
+
+		const shouldOpen =
+			typeof options === 'boolean'
+				? options
+				: typeof options === 'object' && options?.force !== undefined
+					? options.force
+					: !this[PropertySymbol.popoverOpen];
+		if (shouldOpen) {
+			if (!this[PropertySymbol.popoverOpen]) {
+				this.showPopover({ source: typeof options === 'object' ? options.source : undefined });
+			}
+		} else {
+			if (this[PropertySymbol.popoverOpen]) {
+				this.hidePopover();
+			}
+		}
+
+		return this[PropertySymbol.popoverOpen];
+	}
+
+	/**
 	 * Triggers a click event.
+	 *
+	 * A disabled form control doesn't dispatch a click event when this method is called.
+	 * Note that a click event dispatched using dispatchEvent() is not affected by this, as it is only the synthetic click that is suppressed.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/interaction.html#dom-click
 	 */
 	public click(): void {
+		const tagName = <string>this[PropertySymbol.tagName];
+		if (
+			DISABLEABLE_FORM_CONTROLS.has(tagName) &&
+			((<HTMLElement & { disabled?: boolean }>this).disabled ||
+				(FIELDSET_DISABLEABLE_FORM_CONTROLS.has(tagName) &&
+					HTMLElementUtility.isEffectivelyDisabled(this)))
+		) {
+			return;
+		}
+
 		this.dispatchEvent(
 			new PointerEvent('click', {
 				bubbles: true,
@@ -974,6 +1233,35 @@ export default class HTMLElement extends Element {
 				cancelable: true
 			})
 		);
+	}
+
+	/**
+	 * Attaches an ElementInternals instance, giving a form-associated custom element (one
+	 * whose class declares `static formAssociated = true`) a submission value, form ownership
+	 * and validity reporting.
+	 *
+	 * @returns Element internals.
+	 */
+	public attachInternals(): ElementInternals {
+		const window = this[PropertySymbol.window];
+
+		if (!this[PropertySymbol.formAssociated]) {
+			throw new window.DOMException(
+				"Failed to execute 'attachInternals' on 'HTMLElement': The target element is not a form-associated custom element.",
+				DOMExceptionNameEnum.notSupportedError
+			);
+		}
+
+		if (this[PropertySymbol.elementInternals]) {
+			throw new window.DOMException(
+				"Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.",
+				DOMExceptionNameEnum.notSupportedError
+			);
+		}
+
+		this[PropertySymbol.elementInternals] = new ElementInternals(this);
+
+		return this[PropertySymbol.elementInternals];
 	}
 
 	/**
@@ -988,6 +1276,36 @@ export default class HTMLElement extends Element {
 	 */
 	public focus(): void {
 		HTMLElementUtility.focus(this);
+	}
+
+	/**
+	 * @override
+	 */
+	public override dispatchEvent(event: Event): boolean {
+		const returnValue = super.dispatchEvent(event);
+
+		if (
+			event[PropertySymbol.defaultPrevented] ||
+			event.type !== 'mousedown' ||
+			event[PropertySymbol.eventPhase] !== EventPhaseEnum.none ||
+			!(event instanceof MouseEvent) ||
+			event.button !== 0
+		) {
+			return returnValue;
+		}
+
+		const root = HTMLElementUtility.getContentEditableRoot(this);
+		if (!root) {
+			return returnValue;
+		}
+
+		const document = root[PropertySymbol.ownerDocument];
+		if (document[PropertySymbol.activeElement] !== root) {
+			HTMLElementUtility.focus(root);
+		}
+		HTMLElementUtility.placeCaretInContentEditable(root);
+
+		return returnValue;
 	}
 
 	/**
@@ -1015,7 +1333,15 @@ export default class HTMLElement extends Element {
 					if (window.customElements.get(localName)) {
 						this[PropertySymbol.onCustomElementConnected]();
 					} else if (!this[PropertySymbol.customElementDefineCallback]) {
-						const callback = this[PropertySymbol.onCustomElementConnected].bind(this);
+						// The callback is stored in the window-lifetime CustomElementRegistry until the
+						// element is either disconnected or its custom element is defined. We hold the
+						// element through a WeakRef so that a detached document (e.g. created via DOMParser
+						// or document.write() and then dropped) can be garbage collected instead of being
+						// retained for the lifetime of the window (see #404 and the leak it introduced).
+						const reference = new WeakRef(this);
+						const callback = (): void => {
+							reference.deref()?.[PropertySymbol.onCustomElementConnected]();
+						};
 						const callbacks = allCallbacks.get(localName);
 						if (callbacks) {
 							callbacks.unshift(callback);
@@ -1080,6 +1406,13 @@ export default class HTMLElement extends Element {
 	 */
 	public override [PropertySymbol.onRemoveAttribute](removedAttribute: Attr): void {
 		super[PropertySymbol.onRemoveAttribute](removedAttribute);
+
+		if (removedAttribute[PropertySymbol.name] === 'popover') {
+			if (this[PropertySymbol.popoverOpen]) {
+				this[PropertySymbol.popoverOpen] = false;
+				this[PropertySymbol.clearCache]();
+			}
+		}
 
 		if (this.attributeChangedCallback) {
 			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
@@ -1157,3 +1490,7 @@ HTMLElement.prototype[PropertySymbol.clientTop] = 0;
 HTMLElement.prototype[PropertySymbol.style] = null;
 HTMLElement.prototype[PropertySymbol.dataset] = null;
 HTMLElement.prototype[PropertySymbol.customElementDefineCallback] = null;
+HTMLElement.prototype[PropertySymbol.formAssociated] = false;
+HTMLElement.prototype[PropertySymbol.internalsFormValue] = null;
+HTMLElement.prototype[PropertySymbol.elementInternals] = null;
+HTMLElement.prototype[PropertySymbol.popoverOpen] = false;

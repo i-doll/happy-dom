@@ -32,7 +32,6 @@ import type ProcessingInstruction from '../processing-instruction/ProcessingInst
 import VisibilityStateEnum from './VisibilityStateEnum.js';
 import NodeTypeEnum from '../node/NodeTypeEnum.js';
 import CookieStringUtility from '../../cookie/urilities/CookieStringUtility.js';
-import type { URL } from 'url';
 import type IHTMLElementTagNameMap from '../../config/IHTMLElementTagNameMap.js';
 import type ISVGElementTagNameMap from '../../config/ISVGElementTagNameMap.js';
 import type SVGElement from '../svg-element/SVGElement.js';
@@ -65,6 +64,8 @@ import type PreloadEntry from '../../fetch/preload/PreloadEntry.js';
 import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
 import type SVGScriptElement from '../svg-script-element/SVGScriptElement.js';
 import type ICachedComputedStyleResult from '../node/ICachedComputedStyleResult.js';
+import StyleSheetList from '../../style-sheet/StyleSheetList.js';
+import BrowserFrameURL from '../../browser/utilities/BrowserFrameURL.js';
 
 const PROCESSING_INSTRUCTION_TARGET_REGEXP = /^[a-z][a-z0-9-]+$/;
 
@@ -90,6 +91,7 @@ export default class Document extends Node {
 	public [PropertySymbol.forms]: HTMLCollection<HTMLFormElement> | null = null;
 	public [PropertySymbol.links]: HTMLCollection<HTMLAnchorElement | HTMLAreaElement> | null = null;
 	public [PropertySymbol.affectsComputedStyleCache]: ICachedComputedStyleResult[] = [];
+	public [PropertySymbol.computedStyleDependsOnSiblings] = false;
 	public [PropertySymbol.ownerDocument]: Document = <Document>(<unknown>null);
 	public [PropertySymbol.elementIdMap]: Map<
 		string,
@@ -104,6 +106,7 @@ export default class Document extends Node {
 	>;
 	public [PropertySymbol.selection]: Selection | null = null;
 	public declare [PropertySymbol.timeline]: DocumentTimeline;
+	public [PropertySymbol.nodeIterators]: Set<WeakRef<NodeIterator>> | null = null;
 	public declare cloneNode: (deep?: boolean) => Document;
 
 	// Events
@@ -1253,15 +1256,14 @@ export default class Document extends Node {
 	 * @returns Cookie.
 	 */
 	public get cookie(): string {
-		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
-		if (!browserFrame) {
+		const window = this[PropertySymbol.window];
+		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
+		const windowURL = browserFrame && BrowserFrameURL.getWindowURL(browserFrame, window);
+		if (!windowURL) {
 			return '';
 		}
 		return CookieStringUtility.cookiesToString(
-			browserFrame.page.context.cookieContainer.getCookies(
-				<URL>(<unknown>this[PropertySymbol.window].location),
-				true
-			)
+			browserFrame.page.context.cookieContainer.getCookies(windowURL, true)
 		);
 	}
 
@@ -1271,11 +1273,13 @@ export default class Document extends Node {
 	 * @param cookie Cookie string.
 	 */
 	public set cookie(value: string) {
-		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
-		if (!browserFrame) {
+		const window = this[PropertySymbol.window];
+		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
+		const windowURL = browserFrame && BrowserFrameURL.getWindowURL(browserFrame, window);
+		if (!windowURL) {
 			return;
 		}
-		const cookie = CookieStringUtility.stringToCookie(this[PropertySymbol.window].location, value);
+		const cookie = CookieStringUtility.stringToCookie(windowURL, value);
 		if (cookie) {
 			browserFrame.page.context.cookieContainer.addCookies([cookie]);
 		}
@@ -1342,11 +1346,11 @@ export default class Document extends Node {
 	 *
 	 * @returns CSS style sheets.
 	 */
-	public get styleSheets(): CSSStyleSheet[] {
+	public get styleSheets(): StyleSheetList {
 		const styles = <NodeList<HTMLLinkElement | HTMLStyleElement>>(
 			QuerySelector.querySelectorAll(this, 'link[rel="stylesheet"][href],style')
 		);
-		const styleSheets = [];
+		const styleSheets = new StyleSheetList();
 		for (const style of styles) {
 			const sheet = style.sheet;
 			if (sheet) {
@@ -1421,7 +1425,7 @@ export default class Document extends Node {
 		if (element) {
 			return element.href;
 		}
-		return this[PropertySymbol.window].location.href;
+		return this.#getURL();
 	}
 
 	/**
@@ -1430,7 +1434,7 @@ export default class Document extends Node {
 	 * @returns URL of the current document.
 	 * */
 	public get URL(): string {
-		return this[PropertySymbol.window].location.href;
+		return this.#getURL();
 	}
 
 	/**
@@ -1448,7 +1452,8 @@ export default class Document extends Node {
 	 * @returns Domain.
 	 * */
 	public get domain(): string {
-		return this[PropertySymbol.window].location.hostname;
+		const url = this.#getDocumentURL();
+		return url?.hostname || '';
 	}
 
 	/**
@@ -1865,27 +1870,41 @@ export default class Document extends Node {
 	 * @returns Element.
 	 */
 	public createElement(qualifiedName: string, options?: { is?: string }): HTMLElement {
-		if (!options && typeof qualifiedName === 'string') {
-			const entry = HTML_TAG_MAP.get(qualifiedName);
-			if (entry) {
-				const window = this[PropertySymbol.window];
-				const registry = window.customElements[PropertySymbol.registry];
-				if (!registry || registry.size === 0) {
-					const elementClass = (<any>window)[entry.className];
-					if (elementClass) {
-						const element = NodeFactory.createNode<HTMLElement>(this, elementClass);
-						element[PropertySymbol.tagName] = entry.upper;
-						element[PropertySymbol.localName] = entry.lower;
-						element[PropertySymbol.namespaceURI] = NamespaceURI.html;
-						return element;
+		const contentType = this[PropertySymbol.contentType];
+
+		if (contentType === 'text/html') {
+			if (!options && typeof qualifiedName === 'string') {
+				const entry = HTML_TAG_MAP.get(qualifiedName);
+				if (entry) {
+					const window = this[PropertySymbol.window];
+					const registry = window.customElements[PropertySymbol.registry];
+					if (!registry || registry.size === 0) {
+						const elementClass = (<any>window)[entry.className];
+						if (elementClass) {
+							const element = NodeFactory.createNode<HTMLElement>(this, elementClass);
+							element[PropertySymbol.tagName] = entry.upper;
+							element[PropertySymbol.localName] = entry.lower;
+							element[PropertySymbol.namespaceURI] = NamespaceURI.html;
+							return element;
+						}
 					}
 				}
 			}
+
+			return <HTMLElement>(
+				this.createElementNS(
+					NamespaceURI.html,
+					StringUtility.asciiLowerCase(String(qualifiedName)),
+					options
+				)
+			);
 		}
+
+		// In XML documents, the case is kept and the namespace is only HTML for XHTML documents.
 		return <HTMLElement>(
 			this.createElementNS(
-				NamespaceURI.html,
-				StringUtility.asciiLowerCase(String(qualifiedName)),
+				contentType === 'application/xhtml+xml' ? NamespaceURI.html : null,
+				String(qualifiedName),
 				options
 			)
 		);
@@ -2328,6 +2347,7 @@ export default class Document extends Node {
 			item.result = null;
 		}
 		this[PropertySymbol.affectsComputedStyleCache] = [];
+		this[PropertySymbol.computedStyleDependsOnSiblings] = false;
 	}
 
 	/**
@@ -2355,6 +2375,27 @@ export default class Document extends Node {
 			this[PropertySymbol.propertyEventListeners].clear();
 		}
 		this[PropertySymbol.selection] = null;
+		this[PropertySymbol.nodeIterators] = null;
+	}
+
+	/**
+	 * Returns the active document URL from its browser frame.
+	 *
+	 * @returns Document URL, or null if the window is inactive.
+	 */
+	#getDocumentURL(): globalThis.URL | null {
+		const window = this[PropertySymbol.window];
+		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
+		return browserFrame ? BrowserFrameURL.getWindowURL(browserFrame, window) : null;
+	}
+
+	/**
+	 * Returns the active document URL as a string.
+	 *
+	 * @returns Document URL.
+	 */
+	#getURL(): string {
+		return this.#getDocumentURL()?.href || 'about:blank';
 	}
 
 	/**

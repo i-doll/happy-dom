@@ -2,6 +2,7 @@ import Event from '../../event/Event.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
 import HTMLElement from '../html-element/HTMLElement.js';
+import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
 import type HTMLFormElement from '../html-form-element/HTMLFormElement.js';
 import HTMLInputElementSelectionDirectionEnum from '../html-input-element/HTMLInputElementSelectionDirectionEnum.js';
 import HTMLInputElementSelectionModeEnum from '../html-input-element/HTMLInputElementSelectionModeEnum.js';
@@ -10,6 +11,54 @@ import type HTMLLabelElement from '../html-label-element/HTMLLabelElement.js';
 import HTMLLabelElementUtility from '../html-label-element/HTMLLabelElementUtility.js';
 import type NodeList from '../node/NodeList.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
+import NodeUtility from '../node/NodeUtility.js';
+
+const DEFAULT_COLS = 20;
+const DEFAULT_ROWS = 2;
+const MAX_POSITIVE_INTEGER = 2147483647;
+
+/**
+ * Returns the value of an attribute that is limited to only positive numbers with fallback.
+ *
+ * @see https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#limited-to-only-non-negative-numbers-greater-than-zero-with-fallback
+ * @param element Element.
+ * @param name Attribute name.
+ * @param defaultValue Default value.
+ * @returns Attribute value as a positive integer, or the default value if it is missing or invalid.
+ */
+function getPositiveIntegerAttribute(
+	element: HTMLTextAreaElement,
+	name: string,
+	defaultValue: number
+): number {
+	const attribute = element.getAttribute(name);
+	if (attribute === null) {
+		return defaultValue;
+	}
+	const value = parseInt(attribute, 10);
+	return value > 0 && value <= MAX_POSITIVE_INTEGER ? value : defaultValue;
+}
+
+/**
+ * Sets an attribute that is limited to only positive numbers with fallback.
+ *
+ * @param element Element.
+ * @param name Attribute name.
+ * @param value Value.
+ * @param defaultValue Default value.
+ */
+function setPositiveIntegerAttribute(
+	element: HTMLTextAreaElement,
+	name: string,
+	value: number,
+	defaultValue: number
+): void {
+	const integer = Math.trunc(Number(value));
+	element.setAttribute(
+		name,
+		String(integer > 0 && integer <= MAX_POSITIVE_INTEGER ? integer : defaultValue)
+	);
+}
 
 /**
  * HTML Text Area Element.
@@ -96,7 +145,9 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 * @returns Default value.
 	 */
 	public get defaultValue(): string {
-		return this.textContent;
+		// Element children can reach a textarea via DOM APIs (e.g. appendChild()), bypassing
+		// the RCDATA parser restriction; per spec only direct Text node children count.
+		return NodeUtility.getChildTextContent(this);
 	}
 
 	/**
@@ -211,8 +262,8 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 *
 	 * @returns Cols.
 	 */
-	public get cols(): string {
-		return this.getAttribute('cols') || '';
+	public get cols(): number {
+		return getPositiveIntegerAttribute(this, 'cols', DEFAULT_COLS);
 	}
 
 	/**
@@ -220,8 +271,8 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 *
 	 * @param cols Cols.
 	 */
-	public set cols(cols: string) {
-		this.setAttribute('cols', cols);
+	public set cols(cols: number) {
+		setPositiveIntegerAttribute(this, 'cols', cols, DEFAULT_COLS);
 	}
 
 	/**
@@ -229,8 +280,8 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 *
 	 * @returns Rows.
 	 */
-	public get rows(): string {
-		return this.getAttribute('rows') || '';
+	public get rows(): number {
+		return getPositiveIntegerAttribute(this, 'rows', DEFAULT_ROWS);
 	}
 
 	/**
@@ -238,8 +289,8 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 *
 	 * @param rows Rows.
 	 */
-	public set rows(rows: string) {
-		this.setAttribute('rows', rows);
+	public set rows(rows: number) {
+		setPositiveIntegerAttribute(this, 'rows', rows, DEFAULT_ROWS);
 	}
 
 	/**
@@ -355,7 +406,7 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 */
 	public get value(): string {
 		if (this[PropertySymbol.value] === null) {
-			return this.textContent;
+			return NodeUtility.getChildTextContent(this);
 		}
 
 		return this[PropertySymbol.value];
@@ -445,14 +496,7 @@ export default class HTMLTextAreaElement extends HTMLElement {
 	 * @returns Form.
 	 */
 	public get form(): HTMLFormElement | null {
-		if (this[PropertySymbol.formNode]) {
-			return this[PropertySymbol.formNode];
-		}
-		const id = this.getAttribute('form');
-		if (!id || !this[PropertySymbol.isConnected]) {
-			return null;
-		}
-		return <HTMLFormElement>this[PropertySymbol.ownerDocument].getElementById(id);
+		return HTMLFormControlElementUtility.getFormOwner(this);
 	}
 
 	/**

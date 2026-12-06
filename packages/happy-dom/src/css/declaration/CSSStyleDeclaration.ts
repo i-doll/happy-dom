@@ -8,6 +8,21 @@ import CSSComputedStyle from './computed-style/CSSComputedStyle.js';
 import type ICSSStyleDeclaration from './ICSSStyleDeclaration.js';
 import CSSPropertyList from './CSSPropertyList.js';
 
+/**
+ * Returns whether a property is an expando, meaning not a CSS property or an index, so it is kept as a plain property.
+ *
+ * @param property Property.
+ * @returns True if expando.
+ */
+function isExpando(property: string | symbol): boolean {
+	return (
+		typeof property === 'symbol' ||
+		(!CSSPropertyList.kebabCase[<'color'>property] &&
+			!CSSPropertyList.camelCase[<'color'>property] &&
+			isNaN(Number(property)))
+	);
+}
+
 const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 	get(target, property) {
 		if (typeof property === 'symbol' || property in target) {
@@ -38,6 +53,9 @@ const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 		if (kebab) {
 			target.setProperty(kebab, newValue);
 			return true;
+		}
+		if (isExpando(property)) {
+			(<any>target)[property] = newValue;
 		}
 		return true;
 	},
@@ -72,7 +90,7 @@ const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 		return false;
 	},
 	defineProperty(target, property, descriptor): boolean {
-		if (property in target) {
+		if (property in target || isExpando(property)) {
 			Object.defineProperty(target, property, descriptor);
 			return true;
 		}
@@ -222,6 +240,15 @@ export default class CSSStyleDeclaration {
 	}
 
 	/**
+	 * Returns an iterator, allowing you to go through all property names contained in this object.
+	 *
+	 * @returns Iterator.
+	 */
+	public [Symbol.iterator](): IterableIterator<string> {
+		return Object.keys(this[PropertySymbol.getPropertyManager]().properties)[Symbol.iterator]();
+	}
+
+	/**
 	 * Returns item.
 	 *
 	 * @param index Index.
@@ -238,7 +265,11 @@ export default class CSSStyleDeclaration {
 	 * @param value Value. Must not contain "!important" as that should be set using the priority parameter.
 	 * @param [priority] Can be "important", or an empty string.
 	 */
-	public setProperty(name: string, value: string, priority?: 'important' | '' | undefined): void {
+	public setProperty(
+		name: string,
+		value: string | null,
+		priority?: 'important' | '' | null | undefined
+	): void {
 		if (this[PropertySymbol.computed]) {
 			throw new this[PropertySymbol.window].DOMException(
 				`Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the '${name}' property is read-only.`,
@@ -246,11 +277,17 @@ export default class CSSStyleDeclaration {
 			);
 		}
 
-		if (priority !== '' && priority !== undefined && priority !== 'important') {
+		if (
+			priority !== '' &&
+			priority !== undefined &&
+			priority !== null &&
+			priority !== 'important'
+		) {
 			return;
 		}
 
-		const stringValue = String(value).trim();
+		// Per MDN spec: null value is treated the same as empty string
+		const stringValue = String(value ?? '').trim();
 		const propertyManager = this[PropertySymbol.getPropertyManager]();
 
 		if (stringValue) {
@@ -314,10 +351,18 @@ export default class CSSStyleDeclaration {
 	public getPropertyValue(name: string): string {
 		const pm = this[PropertySymbol.getPropertyManager]();
 		const direct = pm.properties[name];
-		if (direct !== undefined) {
+		if (direct?.value) {
 			return direct.value;
 		}
-		return pm.get(name)?.value || '';
+		const value = pm.get(name)?.value;
+		if (value) {
+			return value;
+		}
+		const element = this[PropertySymbol.element];
+		if (element && this[PropertySymbol.computed]) {
+			return CSSComputedStyle.getUnsetPropertyValue(element, pm, name);
+		}
+		return '';
 	}
 
 	/**

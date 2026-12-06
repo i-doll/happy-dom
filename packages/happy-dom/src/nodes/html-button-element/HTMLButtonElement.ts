@@ -1,14 +1,14 @@
 import Event from '../../event/Event.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
-import EventPhaseEnum from '../../event/EventPhaseEnum.js';
 import ValidityState from '../../validity-state/ValidityState.js';
 import HTMLElement from '../html-element/HTMLElement.js';
+import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
 import type HTMLFormElement from '../html-form-element/HTMLFormElement.js';
 import HTMLLabelElementUtility from '../html-label-element/HTMLLabelElementUtility.js';
 import type HTMLLabelElement from '../html-label-element/HTMLLabelElement.js';
 import { URL } from 'url';
-import MouseEvent from '../../event/events/MouseEvent.js';
 import type NodeList from '../node/NodeList.js';
+import HTMLElementUtility from '../html-element/HTMLElementUtility.js';
 
 const BUTTON_TYPES = ['submit', 'reset', 'button', 'menu'];
 
@@ -249,14 +249,7 @@ export default class HTMLButtonElement extends HTMLElement {
 	 * @returns Form.
 	 */
 	public get form(): HTMLFormElement | null {
-		if (this[PropertySymbol.formNode]) {
-			return this[PropertySymbol.formNode];
-		}
-		const id = this.getAttribute('form');
-		if (!id || !this[PropertySymbol.isConnected]) {
-			return null;
-		}
-		return <HTMLFormElement>this[PropertySymbol.ownerDocument].getElementById(id);
+		return HTMLFormControlElementUtility.getFormOwner(this);
 	}
 
 	/**
@@ -274,7 +267,17 @@ export default class HTMLButtonElement extends HTMLElement {
 	 * @returns Popover target element.
 	 */
 	public get popoverTargetElement(): HTMLElement | null {
-		return this[PropertySymbol.popoverTargetElement];
+		if (this[PropertySymbol.popoverTargetElement] !== null) {
+			return this[PropertySymbol.popoverTargetElement];
+		}
+		const id = this.getAttribute('popovertarget');
+		if (!id) {
+			return null;
+		}
+		return <HTMLElement>(
+			((this[PropertySymbol.ownerDocument] || <any>this.getRootNode())?.getElementById?.(id) ??
+				null)
+		);
 	}
 
 	/**
@@ -285,7 +288,7 @@ export default class HTMLButtonElement extends HTMLElement {
 	public set popoverTargetElement(popoverTargetElement: HTMLElement | null) {
 		if (popoverTargetElement !== null && !(popoverTargetElement instanceof HTMLElement)) {
 			throw new this[PropertySymbol.window].TypeError(
-				`Failed to set the 'popoverTargetElement' property on 'HTMLInputElement': Failed to convert value to 'Element'.`
+				`Failed to set the 'popoverTargetElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.`
 			);
 		}
 		this[PropertySymbol.popoverTargetElement] = popoverTargetElement;
@@ -365,27 +368,16 @@ export default class HTMLButtonElement extends HTMLElement {
 	}
 
 	/**
-	 * @override
+	 * Runs the activation behavior after a "click" event has been dispatched to the button or one of its descendants.
+	 *
+	 * A disabled button (also when disabled by a <fieldset>) has no activation behavior, but its event listeners are still called.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
 	 */
-	public override dispatchEvent(event: Event): boolean {
-		const isInitialClick =
-			event[PropertySymbol.eventPhase] === EventPhaseEnum.none &&
-			event[PropertySymbol.type] === 'click' &&
-			(event.constructor === MouseEvent || event instanceof MouseEvent);
-
-		if (isInitialClick) {
-			const attrs = this[PropertySymbol.attributesMap];
-			if (attrs !== null) {
-				const isDisabled = attrs[PropertySymbol.attrHasNamespaced]
-					? this.disabled
-					: (attrs[PropertySymbol.attrItems]?.has('disabled') ?? false);
-				if (isDisabled) {
-					return false;
-				}
-			}
+	public override [PropertySymbol.activationBehavior](): void {
+		if (HTMLElementUtility.isEffectivelyDisabled(this)) {
+			return;
 		}
-
-		const returnValue = super.dispatchEvent(event);
 
 		const attrs = this[PropertySymbol.attributesMap];
 		const hasFormAttr =
@@ -393,26 +385,25 @@ export default class HTMLButtonElement extends HTMLElement {
 			(attrs[PropertySymbol.attrHasNamespaced]
 				? attrs.getNamedItem('form') !== null
 				: (attrs[PropertySymbol.attrItems]?.has('form') ?? false));
+		const type = this.type;
+		const form = this[PropertySymbol.formNode] || hasFormAttr ? this.form : null;
 
-		if (
-			isInitialClick &&
-			!event[PropertySymbol.defaultPrevented] &&
-			(this[PropertySymbol.formNode] || hasFormAttr)
-		) {
-			const type = this.type;
-			if (type === 'submit' || type === 'reset') {
-				const form = this.form;
-				if (form) {
-					if (type === 'submit' && this[PropertySymbol.isConnected]) {
-						form.requestSubmit(this);
-					} else if (type === 'reset') {
-						form.reset();
-					}
-				}
+		if (form && (type === 'submit' || type === 'reset')) {
+			if (type === 'submit' && this[PropertySymbol.isConnected]) {
+				form.requestSubmit(this);
+			} else if (type === 'reset') {
+				form.reset();
 			}
 		}
 
-		return returnValue;
+		// A submit button with a form owner has no popover target element.
+		// @see https://html.spec.whatwg.org/multipage/popover.html#popover-target-element
+		if (!form || type !== 'submit') {
+			const popover = this.popoverTargetElement;
+			if (popover) {
+				HTMLElementUtility.handlePopoverTargetAction(popover, this.popoverTargetAction, this);
+			}
+		}
 	}
 }
 

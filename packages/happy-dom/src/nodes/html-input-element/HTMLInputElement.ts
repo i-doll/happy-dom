@@ -1,4 +1,5 @@
 import HTMLElement from '../html-element/HTMLElement.js';
+import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import ValidityState from '../../validity-state/ValidityState.js';
 import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
@@ -19,7 +20,9 @@ import type ShadowRoot from '../shadow-root/ShadowRoot.js';
 import { URL } from 'url';
 import MouseEvent from '../../event/events/MouseEvent.js';
 import type NodeList from '../node/NodeList.js';
+import type Attr from '../attr/Attr.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
+import HTMLElementUtility from '../html-element/HTMLElementUtility.js';
 
 // Valid input type states per HTML spec:
 // https://html.spec.whatwg.org/multipage/input.html#attr-input-type
@@ -145,6 +148,9 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @param files Files.
 	 */
 	public set files(files: FileList) {
+		if (files === null || files === undefined || this.type !== 'file') {
+			return;
+		}
 		this[PropertySymbol.files] = files;
 	}
 
@@ -259,14 +265,7 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @returns Form.
 	 */
 	public get form(): HTMLFormElement | null {
-		if (this[PropertySymbol.formNode]) {
-			return this[PropertySymbol.formNode];
-		}
-		const id = this.getAttribute('form');
-		if (!id || !this[PropertySymbol.isConnected]) {
-			return null;
-		}
-		return <HTMLFormElement>this[PropertySymbol.ownerDocument].getElementById(id);
+		return HTMLFormControlElementUtility.getFormOwner(this);
 	}
 
 	/**
@@ -1167,13 +1166,16 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @returns Data list element.
 	 */
 	public get list(): HTMLDataListElement | null {
+		// Specs at https://html.spec.whatwg.org/multipage/input.html#attr-input-list
 		const id = this.getAttribute('list');
 		if (!id) {
 			return null;
 		}
 		const rootNode =
 			<Document | ShadowRoot>this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
-		return <HTMLDataListElement | null>rootNode.querySelector(`datalist#${id}`);
+		// Looked up by ID, as an ID can contain characters that are not valid in a selector (e.g. ":").
+		const element = rootNode.getElementById(id);
+		return element?.[PropertySymbol.localName] === 'datalist' ? <HTMLDataListElement>element : null;
 	}
 
 	/**
@@ -1182,7 +1184,17 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @returns Popover target element.
 	 */
 	public get popoverTargetElement(): HTMLElement | null {
-		return this[PropertySymbol.popoverTargetElement];
+		if (this[PropertySymbol.popoverTargetElement] !== null) {
+			return this[PropertySymbol.popoverTargetElement];
+		}
+		const id = this.getAttribute('popovertarget');
+		if (!id) {
+			return null;
+		}
+		return <HTMLElement>(
+			((this[PropertySymbol.ownerDocument] || <any>this.getRootNode())?.getElementById?.(id) ??
+				null)
+		);
 	}
 
 	/**
@@ -1397,10 +1409,10 @@ export default class HTMLInputElement extends HTMLElement {
 	/**
 	 * Steps up.
 	 *
-	 * @param [increment] Increment.
+	 * @param [n] Number of times to step up.
 	 */
-	public stepUp(increment?: number): void {
-		const newValue = HTMLInputElementValueStepping.step(this, 1, increment);
+	public stepUp(n?: number): void {
+		const newValue = HTMLInputElementValueStepping.step(this, 1, n);
 		if (newValue !== null) {
 			this.value = newValue;
 		}
@@ -1409,10 +1421,10 @@ export default class HTMLInputElement extends HTMLElement {
 	/**
 	 * Steps down.
 	 *
-	 * @param [increment] Increment.
+	 * @param [n] Number of times to step down.
 	 */
-	public stepDown(increment?: number): void {
-		const newValue = HTMLInputElementValueStepping.step(this, -1, increment);
+	public stepDown(n?: number): void {
+		const newValue = HTMLInputElementValueStepping.step(this, -1, n);
 		if (newValue !== null) {
 			this.value = newValue;
 		}
@@ -1438,6 +1450,63 @@ export default class HTMLInputElement extends HTMLElement {
 	/**
 	 * @override
 	 */
+	public override [PropertySymbol.onSetAttribute](
+		attribute: Attr,
+		replacedAttribute: Attr | null
+	): void {
+		super[PropertySymbol.onSetAttribute](attribute, replacedAttribute);
+
+		const name = attribute[PropertySymbol.name];
+
+		// "checked" drives checkedness only on the absent→present transition and only until the
+		// IDL property overrides it; re-setting an already-present attribute is a no-op, like browsers.
+		if (name === 'checked' && replacedAttribute === null && this[PropertySymbol.checked] === null) {
+			this[PropertySymbol.clearCache]();
+			this.#reconcileRadioButtonGroup();
+			return;
+		}
+
+		// "type" and "name" can be parsed in any order relative to "checked" within a start tag,
+		// so re-run mutual exclusion once this element reads as a checked radio button.
+		if (name === 'type' || name === 'name') {
+			this.#reconcileRadioButtonGroup();
+		}
+	}
+
+	/**
+	 * @override
+	 */
+	public override [PropertySymbol.connectedToNode](): void {
+		super[PropertySymbol.connectedToNode]();
+
+		if (this.type !== 'radio' || !this.name || !this.checked) {
+			return;
+		}
+
+		// A radio can join a group already checked with no attribute or IDL setter firing. When
+		// several arrive checked at once the last in tree order wins, so this one yields to a
+		// checked sibling below it that is still mid-insertion (isConnected === false).
+		this[PropertySymbol.clearCache]();
+
+		let passedSelf = false;
+		for (const radioButton of this.#getRadioButtonGroup()) {
+			if (radioButton === this) {
+				passedSelf = true;
+			} else if (radioButton.checked) {
+				if (passedSelf && !radioButton[PropertySymbol.isConnected]) {
+					this[PropertySymbol.checked] = false;
+					this[PropertySymbol.clearCache]();
+					return;
+				}
+				radioButton[PropertySymbol.checked] = false;
+				radioButton[PropertySymbol.clearCache]();
+			}
+		}
+	}
+
+	/**
+	 * @override
+	 */
 	public override dispatchEvent(event: Event): boolean {
 		if (
 			event[PropertySymbol.type] !== 'click' ||
@@ -1445,11 +1514,6 @@ export default class HTMLInputElement extends HTMLElement {
 			!(event instanceof MouseEvent)
 		) {
 			return super.dispatchEvent(event);
-		}
-
-		// Do nothing if the input element is disabled and the event is a click event.
-		if (this.disabled) {
-			return false;
 		}
 
 		let previousCheckedValue: boolean | null = null;
@@ -1494,7 +1558,9 @@ export default class HTMLInputElement extends HTMLElement {
 			} else if (type === 'radio' && !previousCheckedValue && this[PropertySymbol.isConnected]) {
 				this.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
 				this.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-			} else if (type === 'submit' || type === 'reset') {
+			} else if ((type === 'submit' || type === 'reset') && !this.disabled) {
+				// A disabled submit or reset button has no activation behavior, but its event listeners are still called.
+				// @see https://html.spec.whatwg.org/multipage/input.html#submit-button-state-(type=submit)
 				const form = this.form;
 				if (form) {
 					if (type === 'submit' && this[PropertySymbol.isConnected]) {
@@ -1502,6 +1568,11 @@ export default class HTMLInputElement extends HTMLElement {
 					} else if (type === 'reset') {
 						form.reset();
 					}
+				}
+			} else if (type === 'button') {
+				const popover = this.popoverTargetElement;
+				if (popover) {
+					HTMLElementUtility.handlePopoverTargetAction(popover, this.popoverTargetAction, this);
 				}
 			}
 		}
@@ -1534,19 +1605,46 @@ export default class HTMLInputElement extends HTMLElement {
 		this[PropertySymbol.checked] = checked;
 		this[PropertySymbol.clearCache]();
 
-		if (checked && this.type === 'radio' && this.name) {
-			const root = <HTMLElement>(
-				(<HTMLFormElement>this[PropertySymbol.formNode] || this.getRootNode())
-			);
-			const radioButtons = <NodeList<HTMLInputElement>>(
-				root.querySelectorAll(`input[type="radio"][name="${this.name}"]`)
-			);
+		this.#reconcileRadioButtonGroup();
+	}
 
-			for (const radioButton of radioButtons) {
-				if (radioButton !== this) {
-					radioButton[PropertySymbol.checked] = false;
-				}
+	/**
+	 * Enforces radio button group mutual exclusion for this checked radio button: unchecks the
+	 * other checked members of its group (same "name", same form owner, or same root otherwise).
+	 *
+	 * A radio button unchecked here has its checkedness overridden, so its "checked" content
+	 * attribute stops driving it until a form reset — matching browsers.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/input.html#radio-button-state-(type=radio)
+	 */
+	#reconcileRadioButtonGroup(): void {
+		if (this.type !== 'radio' || !this.name || !this.checked) {
+			return;
+		}
+
+		// This radio just became checked — its own ":checked" match changed.
+		this[PropertySymbol.clearCache]();
+
+		for (const radioButton of this.#getRadioButtonGroup()) {
+			if (radioButton !== this && radioButton.checked) {
+				radioButton[PropertySymbol.checked] = false;
+				radioButton[PropertySymbol.clearCache]();
 			}
 		}
+	}
+
+	/**
+	 * Returns this radio button's group: the radio buttons with the same "name" under its form
+	 * owner, or under its root when it has no form owner.
+	 *
+	 * @returns Radio buttons in tree order.
+	 */
+	#getRadioButtonGroup(): NodeList<HTMLInputElement> {
+		const root = <HTMLElement>(
+			(HTMLFormControlElementUtility.getFormOwner(this) || this.getRootNode())
+		);
+		return <NodeList<HTMLInputElement>>(
+			root.querySelectorAll(`input[type="radio"][name="${this.name}"]`)
+		);
 	}
 }

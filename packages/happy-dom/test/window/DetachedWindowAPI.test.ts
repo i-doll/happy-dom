@@ -182,112 +182,119 @@ describe('DetachedWindowAPI', () => {
 	});
 
 	describe('abort()', () => {
+		it('Resolves without waiting for timers that are started after it was called.', async () => {
+			const promise = window.happyDOM?.abort();
+			// For example the handler of an aborted request that starts a timer.
+			Promise.resolve().then(() => window.setTimeout(() => {}, 60000));
+
+			const result = await Promise.race([
+				promise?.then(() => 'resolved'),
+				new Promise((resolve) => setTimeout(() => resolve('pending'), 1000))
+			]);
+
+			expect(result).toBe('resolved');
+
+			await window.happyDOM?.close();
+		});
+
 		it('Cancels all ongoing asynchrounous tasks.', async () => {
-			await new Promise((resolve) => {
-				const responseText = '{ "test": "test" }';
-				mockModule('https', {
-					request: () => {
-						return {
-							end: () => {},
-							on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
-								if (event === 'response') {
-									async function* generate(): AsyncGenerator<string> {
-										yield responseText;
-									}
-
-									const response = <HTTP.IncomingMessage>Stream.Readable.from(generate());
-
-									response.statusCode = 200;
-									response.statusMessage = '';
-									response.headers = {
-										'content-length': '0'
-									};
-									response.rawHeaders = ['content-length', '0'];
-
-									setTimeout(() => callback(response));
+			const responseText = '{ "test": "test" }';
+			mockModule('https', {
+				request: () => {
+					return {
+						end: () => {},
+						on: (event: string, callback: (response: HTTP.IncomingMessage) => void) => {
+							if (event === 'response') {
+								async function* generate(): AsyncGenerator<string> {
+									yield responseText;
 								}
-							},
-							setTimeout: () => {}
-						};
-					}
-				});
-				window.location.href = 'https://localhost:8080';
-				let isFirstWhenAsyncCompleteCalled = false;
-				window.happyDOM?.waitUntilComplete().then(() => {
-					isFirstWhenAsyncCompleteCalled = true;
-				});
-				let tasksDone = 0;
-				const intervalID = window.setInterval(() => {
-					tasksDone++;
-				});
-				window.clearInterval(intervalID);
-				window.setTimeout(() => {
-					tasksDone++;
-				});
-				window.setTimeout(() => {
-					tasksDone++;
-				});
-				window.requestAnimationFrame(() => {
-					tasksDone++;
-				});
-				window.requestAnimationFrame(() => {
-					tasksDone++;
-				});
 
-				window
-					.fetch('/url/')
-					.then((response) =>
-						response
-							.json()
-							.then(() => {
-								tasksDone++;
-							})
-							.catch(() => {})
-					)
-					.catch(() => {});
+								const response = <HTTP.IncomingMessage>Stream.Readable.from(generate());
 
-				window
-					.fetch('/url/')
-					.then((response) =>
-						response
-							.json()
-							.then(() => {
-								tasksDone++;
-							})
-							.catch(() => {})
-					)
-					.catch(() => {});
+								response.statusCode = 200;
+								response.statusMessage = '';
+								response.headers = {
+									'content-length': '0'
+								};
+								response.rawHeaders = ['content-length', '0'];
 
-				let isSecondWhenAsyncCompleteCalled = false;
-				window.happyDOM?.waitUntilComplete().then(() => {
-					isSecondWhenAsyncCompleteCalled = true;
-				});
-
-				window.happyDOM?.abort();
-
-				expect(tasksDone).toBe(0);
-
-				setTimeout(() => {
-					expect(isFirstWhenAsyncCompleteCalled).toBe(true);
-					expect(isSecondWhenAsyncCompleteCalled).toBe(true);
-					resolve(null);
-				}, 100);
+								setTimeout(() => callback(response));
+							}
+						},
+						setTimeout: () => {}
+					};
+				}
 			});
+			window.location.href = 'https://localhost:8080';
+
+			const firstWaitPromise = window.happyDOM?.waitUntilComplete();
+
+			let tasksDone = 0;
+			const intervalID = window.setInterval(() => {
+				tasksDone++;
+			});
+			window.clearInterval(intervalID);
+			window.setTimeout(() => {
+				tasksDone++;
+			});
+			window.setTimeout(() => {
+				tasksDone++;
+			});
+			window.requestAnimationFrame(() => {
+				tasksDone++;
+			});
+			window.requestAnimationFrame(() => {
+				tasksDone++;
+			});
+
+			window
+				.fetch('/url/')
+				.then((response) =>
+					response
+						.json()
+						.then(() => {
+							tasksDone++;
+						})
+						.catch(() => {})
+				)
+				.catch(() => {});
+
+			window
+				.fetch('/url/')
+				.then((response) =>
+					response
+						.json()
+						.then(() => {
+							tasksDone++;
+						})
+						.catch(() => {})
+				)
+				.catch(() => {});
+
+			const secondWaitPromise = window.happyDOM?.waitUntilComplete();
+
+			window.happyDOM?.abort();
+
+			// Tasks should not have run yet since abort was called synchronously
+			expect(tasksDone).toBe(0);
+
+			// Both waitUntilComplete() promises should resolve after abort()
+			await Promise.all([firstWaitPromise, secondWaitPromise]);
 		});
 
 		it('Drains chained microtasks before resolving an idle abort.', async () => {
-			let callbackRan = false;
-			Promise.resolve().then(() =>
-				Promise.resolve().then(() => {
-					window.setTimeout(() => {
-						callbackRan = true;
-					}, 20);
-				})
-			);
+			let microtasksRan = false;
+			let chain = Promise.resolve();
+			for (let i = 0; i < 10; i++) {
+				chain = chain.then(() => Promise.resolve());
+			}
+			chain.then(() => {
+				microtasksRan = true;
+			});
 
 			await window.happyDOM?.abort();
 
-			expect(callbackRan).toBe(true);
+			expect(microtasksRan).toBe(true);
 		});
 	});
 

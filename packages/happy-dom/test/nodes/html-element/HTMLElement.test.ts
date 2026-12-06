@@ -1,3 +1,4 @@
+import MouseEvent from '../../../src/event/events/MouseEvent.js';
 import PointerEvent from '../../../src/event/events/PointerEvent.js';
 import type Document from '../../../src/nodes/document/Document.js';
 import HTMLElement from '../../../src/nodes/html-element/HTMLElement.js';
@@ -10,6 +11,29 @@ import type CustomElementRegistry from '../../../src/custom-element/CustomElemen
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import type EventTarget from '../../../src/event/EventTarget.js';
 import Event from '../../../src/event/Event.js';
+import V8 from 'vm';
+import { setFlagsFromString } from 'v8';
+
+/**
+ * Returns a function that forces a garbage collection, or null if it can not be exposed.
+ *
+ * Vitest does not run workers with "--expose-gc", so we expose it at runtime for the
+ * memory regression test below. Returns null if exposing it is not possible.
+ */
+function getGarbageCollector(): (() => void) | null {
+	if (typeof globalThis.gc === 'function') {
+		return globalThis.gc;
+	}
+	try {
+		setFlagsFromString('--expose-gc');
+		const gc = V8.runInNewContext('gc');
+		return typeof gc === 'function' ? gc : null;
+	} catch {
+		return null;
+	}
+}
+import ElementInternals from '../../../src/element-internals/ElementInternals.js';
+import type ToggleEvent from '../../../src/event/events/ToggleEvent.js';
 
 describe('HTMLElement', () => {
 	let window: Window;
@@ -310,6 +334,29 @@ describe('HTMLElement', () => {
 			element.innerHTML = '<div><span><svg>Test</svg></span>123<div>';
 			expect(element.innerText).toBe('123');
 		});
+
+		it('Collapses whitespace, including line breaks, to a single space if element is connected to the document.', () => {
+			const div = document.createElement('div');
+			div.replaceChildren(document.createTextNode('hello\n\nworld\r\n  test\tagain'));
+			document.body.replaceChildren(div);
+			expect(document.body.innerText).toBe('hello world test again');
+		});
+
+		it('Preserves whitespace according to the "white-space" CSS property if element is connected to the document.', () => {
+			document.body.appendChild(element);
+
+			element.innerHTML = '<pre>hello\n  world</pre>';
+			expect(element.innerText).toBe('hello\n  world');
+
+			element.innerHTML = '<div style="white-space: pre-wrap">hello\r\n  world</div>';
+			expect(element.innerText).toBe('hello\n  world');
+
+			element.innerHTML = '<div style="white-space: pre-line">hello  \n  world  again</div>';
+			expect(element.innerText).toBe('hello\nworld again');
+
+			element.innerHTML = '<div style="white-space: nowrap">hello\n  world</div>';
+			expect(element.innerText).toBe('hello world');
+		});
 	});
 
 	describe('set innerText()', () => {
@@ -328,6 +375,36 @@ describe('HTMLElement', () => {
 			expect(element.innerText).toBe(element.textContent);
 			expect(element.childNodes.length).toBe(1);
 			expect(element.childNodes[0].textContent).toBe('new_text');
+		});
+
+		it('Clears all children when set to empty string.', () => {
+			element.innerHTML = '<div><span>Hello</span></div>';
+			element.innerText = '';
+			expect(element.innerHTML).toBe('');
+			expect(element.childNodes.length).toBe(0);
+		});
+
+		it('Replaces line breaks with <br> elements without adding empty text nodes.', () => {
+			element.innerText = 'a\r\n\nb\rc\n';
+			expect(element.innerHTML).toBe('a<br><br>b<br>c<br>');
+			expect(element.childNodes.length).toBe(7);
+		});
+	});
+
+	describe('set outerText()', () => {
+		it('Replaces the element with text and <br> elements.', () => {
+			const parent = document.createElement('div');
+			parent.appendChild(element);
+			element.outerText = 'a\r\nb\n';
+			expect(parent.innerHTML).toBe('a<br>b<br>');
+		});
+
+		it('Replaces the element with an empty text node when set to empty string.', () => {
+			const parent = document.createElement('div');
+			parent.appendChild(element);
+			element.outerText = '';
+			expect(parent.childNodes.length).toBe(1);
+			expect(parent.childNodes[0].textContent).toBe('');
 		});
 	});
 
@@ -534,6 +611,29 @@ describe('HTMLElement', () => {
 			div.setAttribute('hidden', '');
 			expect(div.hidden).toBe(true);
 		});
+
+		it('Returns false when the attribute is missing.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			expect(div.hidden).toBe(false);
+		});
+
+		it('Returns "until-found" for the hidden-until-found state.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.setAttribute('hidden', 'until-found');
+			expect(div.hidden).toBe('until-found');
+		});
+
+		it('Is case-insensitive when detecting the "until-found" keyword.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.setAttribute('hidden', 'UNTIL-FOUND');
+			expect(div.hidden).toBe('until-found');
+		});
+
+		it('Returns true for any other attribute value.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.setAttribute('hidden', 'true');
+			expect(div.hidden).toBe(true);
+		});
 	});
 
 	describe('set hidden()', () => {
@@ -543,6 +643,26 @@ describe('HTMLElement', () => {
 			expect(div.getAttribute('hidden')).toBe('');
 			div.hidden = false;
 			expect(div.getAttribute('hidden')).toBe(null);
+		});
+
+		it('Sets the "until-found" state.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.hidden = 'until-found';
+			expect(div.getAttribute('hidden')).toBe('until-found');
+			expect(div.hidden).toBe('until-found');
+		});
+
+		it('Removes the attribute for falsy values, including the empty string.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.hidden = true;
+			div.hidden = '';
+			expect(div.getAttribute('hidden')).toBe(null);
+		});
+
+		it('Sets the plain hidden state for non-"until-found" strings.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.hidden = 'foo';
+			expect(div.getAttribute('hidden')).toBe('');
 		});
 	});
 
@@ -616,6 +736,153 @@ describe('HTMLElement', () => {
 		});
 	});
 
+	describe('get translate()', () => {
+		it('Returns true when the attribute "translate" is set to "yes".', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'yes');
+			expect(element.translate).toBe(true);
+		});
+
+		it('Returns true when the attribute "translate" is set to "YES" (case-insensitive).', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'YES');
+			expect(element.translate).toBe(true);
+		});
+
+		it('Returns true when the attribute "translate" is set to empty string.', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', '');
+			expect(element.translate).toBe(true);
+		});
+
+		it('Returns false when the attribute "translate" is set to "no".', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'no');
+			expect(element.translate).toBe(false);
+		});
+
+		it('Returns false when the attribute "translate" is set to "NO" (case-insensitive).', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'NO');
+			expect(element.translate).toBe(false);
+		});
+
+		it('Returns true for document element when the attribute "translate" is missing.', () => {
+			expect(document.documentElement.translate).toBe(true);
+		});
+
+		it('Returns false for document element when the attribute "translate" is set to "no".', () => {
+			document.documentElement.translate = false;
+			expect(document.documentElement.translate).toBe(false);
+			document.documentElement.removeAttribute('translate');
+		});
+
+		it('Returns true when the attribute "translate" is missing and parent translate is true.', () => {
+			const parent = document.createElement('div');
+			parent.setAttribute('translate', 'yes');
+			const child = document.createElement('div');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+			expect(child.translate).toBe(true);
+			parent.remove();
+		});
+
+		it('Returns false when the attribute "translate" is missing and parent translate is false.', () => {
+			const parent = document.createElement('div');
+			parent.setAttribute('translate', 'no');
+			const child = document.createElement('div');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+			expect(child.translate).toBe(false);
+			parent.remove();
+		});
+
+		it('Returns false when the attribute "translate" is missing and parent translate is inherited as false.', () => {
+			const grandparent = document.createElement('div');
+			grandparent.setAttribute('translate', 'no');
+			const parent = document.createElement('div');
+			const child = document.createElement('div');
+			grandparent.appendChild(parent);
+			parent.appendChild(child);
+			document.body.appendChild(grandparent);
+			expect(child.translate).toBe(false);
+			grandparent.remove();
+		});
+
+		it('Returns false when the attribute "translate" is missing and the element has no parent.', () => {
+			const element = document.createElement('div');
+			expect(element.translate).toBe(false);
+		});
+
+		it('Returns false when the attribute "translate" is set to an invalid value and the element has no parent.', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'invalid');
+			expect(element.translate).toBe(false);
+		});
+
+		it('Returns false when the attribute "translate" is set to "no" and overrides parent translate true.', () => {
+			const parent = document.createElement('div');
+			parent.setAttribute('translate', 'yes');
+			const child = document.createElement('div');
+			child.setAttribute('translate', 'no');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+			expect(child.translate).toBe(false);
+			parent.remove();
+		});
+
+		it('Returns true when the attribute "translate" is set to "yes" and overrides parent translate false.', () => {
+			const parent = document.createElement('div');
+			parent.setAttribute('translate', 'no');
+			const child = document.createElement('div');
+			child.setAttribute('translate', 'yes');
+			parent.appendChild(child);
+			document.body.appendChild(parent);
+			expect(child.translate).toBe(true);
+			parent.remove();
+		});
+	});
+
+	describe('set translate()', () => {
+		it('Sets the attribute "translate" to "yes" when set to true.', () => {
+			const element = document.createElement('div');
+			element.translate = true;
+			expect(element.getAttribute('translate')).toBe('yes');
+		});
+
+		it('Sets the attribute "translate" to "no" when set to false.', () => {
+			const element = document.createElement('div');
+			element.translate = false;
+			expect(element.getAttribute('translate')).toBe('no');
+		});
+
+		it('Sets the attribute "translate" to "yes" when the existing attribute is "no".', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'no');
+			element.translate = true;
+			expect(element.getAttribute('translate')).toBe('yes');
+		});
+
+		it('Sets the attribute "translate" to "no" when the existing attribute is "yes".', () => {
+			const element = document.createElement('div');
+			element.setAttribute('translate', 'yes');
+			element.translate = false;
+			expect(element.getAttribute('translate')).toBe('no');
+		});
+
+		it('Returns true from get translate() after setting to true.', () => {
+			const element = document.createElement('div');
+			element.translate = true;
+			expect(element.translate).toBe(true);
+		});
+
+		it('Returns false from get translate() after setting to false.', () => {
+			const element = document.createElement('div');
+			element.translate = false;
+			expect(element.translate).toBe(false);
+		});
+	});
+
 	for (const property of ['lang', 'title']) {
 		describe(`get ${property}`, () => {
 			it(`Returns the attribute "${property}".`, () => {
@@ -658,6 +925,49 @@ describe('HTMLElement', () => {
 			expect((<PointerEvent>(<unknown>event)).currentTarget).toBe(null);
 			expect(target).toBe(element);
 			expect(currentTarget).toBe(element);
+		});
+
+		it('Doesn\'t dispatch a "click" event on a disabled form control.', () => {
+			for (const tagName of ['button', 'input', 'optgroup', 'option', 'select', 'textarea']) {
+				const control = <HTMLElement & { disabled: boolean }>document.createElement(tagName);
+
+				let clickCount = 0;
+
+				control.disabled = true;
+				control.addEventListener('click', () => clickCount++);
+
+				document.body.appendChild(control);
+
+				control.click();
+
+				expect(clickCount).toBe(0);
+
+				control.disabled = false;
+
+				control.click();
+
+				expect(clickCount).toBe(1);
+			}
+		});
+
+		it('Dispatches a "click" event on a disabled element that is not a form control.', () => {
+			// Browsers dispatch the event for a disabled "fieldset" and "style" element.
+			for (const tagName of ['fieldset', 'style']) {
+				const disabledElement = <HTMLElement & { disabled: boolean }>(
+					document.createElement(tagName)
+				);
+
+				let clickCount = 0;
+
+				disabledElement.disabled = true;
+				disabledElement.addEventListener('click', () => clickCount++);
+
+				document.body.appendChild(disabledElement);
+
+				disabledElement.click();
+
+				expect(clickCount).toBe(1);
+			}
 		});
 	});
 
@@ -742,6 +1052,116 @@ describe('HTMLElement', () => {
 		});
 	});
 
+	describe('focus() on contenteditable', () => {
+		it('Places a collapsed selection when focused.', () => {
+			const div = <HTMLElement>document.createElement('div');
+			div.contentEditable = 'true';
+			div.textContent = 'hello';
+			document.body.appendChild(div);
+
+			div.focus();
+
+			const sel = document.getSelection();
+			expect(sel?.isCollapsed).toBe(true);
+			expect(sel?.anchorNode).toBe(div.firstChild);
+			expect(sel?.anchorOffset).toBe(0);
+		});
+	});
+
+	describe('dispatchEvent()', () => {
+		describe('mousedown on contenteditable', () => {
+			it('focuses the element and places a caret', () => {
+				const div = <HTMLElement>document.createElement('div');
+				div.contentEditable = 'true';
+				div.textContent = 'hello';
+				document.body.appendChild(div);
+
+				div.dispatchEvent(
+					new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+				);
+
+				const sel = document.getSelection();
+				expect(document.activeElement).toBe(div);
+				expect(sel?.isCollapsed).toBe(true);
+				expect(sel?.anchorNode).toBe(div.firstChild);
+				expect(sel?.anchorOffset).toBe(0);
+			});
+
+			it('still places a caret on already-focused contenteditable', () => {
+				const div = <HTMLElement>document.createElement('div');
+				div.contentEditable = 'true';
+				div.textContent = 'hello';
+				document.body.appendChild(div);
+
+				div.focus();
+				document.getSelection()?.removeAllRanges();
+
+				div.dispatchEvent(
+					new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+				);
+
+				const sel = document.getSelection();
+				expect(document.activeElement).toBe(div);
+				expect(sel?.isCollapsed).toBe(true);
+				expect(sel?.anchorNode).toBe(div.firstChild);
+				expect(sel?.anchorOffset).toBe(0);
+			});
+
+			it('does not place a caret when preventDefault() is called', () => {
+				const div = <HTMLElement>document.createElement('div');
+				div.contentEditable = 'true';
+				div.textContent = 'hello';
+				document.body.appendChild(div);
+
+				div.addEventListener('mousedown', (event) => {
+					event.preventDefault();
+				});
+
+				div.dispatchEvent(
+					new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+				);
+
+				const sel = document.getSelection();
+				expect(document.activeElement).not.toBe(div);
+				expect(sel?.anchorNode).toBeNull();
+			});
+
+			it('resolves to the root and places caret when mousedown is on a child', () => {
+				const div = <HTMLElement>document.createElement('div');
+				div.contentEditable = 'true';
+				const span = document.createElement('span');
+				span.textContent = 'hello';
+				div.appendChild(span);
+				document.body.appendChild(div);
+
+				span.dispatchEvent(
+					new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+				);
+
+				const sel = document.getSelection();
+				expect(document.activeElement).toBe(div);
+				expect(sel?.isCollapsed).toBe(true);
+				expect(sel?.anchorNode).toBe(span.firstChild);
+				expect(sel?.anchorOffset).toBe(0);
+			});
+
+			it('does not trigger default action for auxiliary buttons', () => {
+				const div = <HTMLElement>document.createElement('div');
+				div.contentEditable = 'true';
+				div.textContent = 'hello';
+				document.body.appendChild(div);
+
+				div.dispatchEvent(
+					new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 })
+				);
+
+				const sel = document.getSelection();
+				expect(document.activeElement).not.toBe(div);
+				expect(sel?.anchorNode).toBeNull();
+			});
+		});
+	});
+
 	describe('setAttributeNode()', () => {
 		it('Sets css text of existing CSSStyleDeclaration.', () => {
 			element.style.background = 'green';
@@ -791,6 +1211,34 @@ describe('HTMLElement', () => {
 
 			expect(parent.children[0] instanceof CustomElement).toBe(true);
 			expect(parent.children[0].shadowRoot?.children.length).toBe(2);
+		});
+
+		it('Does not retain detached documents that contain undefined custom elements (#404 regression).', async () => {
+			// An undefined custom element registers an upgrade callback in the window-lifetime
+			// CustomElementRegistry. The callback must hold the element weakly, otherwise every
+			// document parsed on a long-lived window (e.g. via DOMParser) is retained forever.
+			const gc = getGarbageCollector();
+			if (!gc) {
+				return;
+			}
+
+			const html = '<html><body><undefined-element></undefined-element></body></html>';
+			const collected: number[] = [];
+			const registry = new FinalizationRegistry((id: number) => collected.push(id));
+
+			for (let i = 0; i < 25; i++) {
+				let parsed: Document | null = new window.DOMParser().parseFromString(html, 'text/html');
+				registry.register(parsed, i);
+				expect(parsed.body.children.length).toBe(1);
+				parsed = null;
+			}
+
+			for (let i = 0; i < 20 && collected.length < 25; i++) {
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				gc();
+			}
+
+			expect(collected.length).toBe(25);
 		});
 
 		it('Copies all properties from the unknown element to the new instance.', () => {
@@ -903,6 +1351,380 @@ describe('HTMLElement', () => {
 			expect(() => {
 				parent.appendChild(element);
 			}).not.toThrow();
+		});
+	});
+
+	describe('attachInternals()', () => {
+		it('Throws if the element is not a form-associated custom element.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class NotFormAssociatedElement extends HTMLElement {}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('not-form-associated-element', NotFormAssociatedElement);
+
+			const instance = <NotFormAssociatedElement>(
+				document.createElement('not-form-associated-element')
+			);
+
+			expect(() => instance.attachInternals()).toThrow(
+				"Failed to execute 'attachInternals' on 'HTMLElement': The target element is not a form-associated custom element."
+			);
+		});
+
+		it('Throws if called a second time on the same element.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends HTMLElement {
+				public static formAssociated = true;
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element', FormAssociatedElement);
+
+			const instance = <FormAssociatedElement>document.createElement('form-associated-element');
+
+			instance.attachInternals();
+
+			expect(() => instance.attachInternals()).toThrow(
+				"Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached."
+			);
+		});
+
+		it('Returns an ElementInternals instance for a form-associated custom element.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends HTMLElement {
+				public static formAssociated = true;
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element-2', FormAssociatedElement);
+
+			const instance = <FormAssociatedElement>document.createElement('form-associated-element-2');
+			const internals = instance.attachInternals();
+
+			expect(internals).toBeInstanceOf(ElementInternals);
+		});
+
+		it('Exposes ElementInternals as a window global.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends HTMLElement {
+				public static formAssociated = true;
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element-3', FormAssociatedElement);
+
+			const instance = <FormAssociatedElement>document.createElement('form-associated-element-3');
+
+			expect(window.ElementInternals).toBe(ElementInternals);
+			expect(instance.attachInternals()).toBeInstanceOf(window.ElementInternals);
+		});
+	});
+
+	describe('Popover API', () => {
+		it('Requires popover attribute.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover);
+
+			popover.hidePopover();
+
+			expect(window.getComputedStyle(popover).display).toBe('block');
+
+			popover.style.display = 'none';
+			popover.showPopover();
+
+			expect(window.getComputedStyle(popover).display).toBe('none');
+		});
+
+		it('Throws if showing an already visible popover.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover);
+			popover.popover = 'auto';
+
+			popover.showPopover();
+
+			expect(() => {
+				popover.showPopover();
+			}).toThrow();
+		});
+
+		it('Throws if hiding an already hidden popover.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover);
+			popover.popover = 'auto';
+
+			expect(() => {
+				popover.hidePopover();
+			}).toThrow();
+		});
+
+		it('showPopover() is cancelable.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover);
+			popover.popover = 'auto';
+			popover.addEventListener('beforetoggle', (event) => {
+				event.preventDefault();
+			});
+
+			expect(window.getComputedStyle(popover).display).toBe('none');
+
+			popover.showPopover();
+
+			expect(window.getComputedStyle(popover).display).toBe('none');
+		});
+
+		it('hidePopover() is cancelable.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover);
+			popover.popover = 'auto';
+			popover.showPopover();
+
+			expect(window.getComputedStyle(popover).display).toBe('block');
+
+			popover.addEventListener('beforetoggle', (event) => {
+				event.preventDefault();
+			});
+
+			popover.hidePopover();
+
+			expect(window.getComputedStyle(popover).display).toBe('block');
+		});
+	});
+
+	describe('Popups', () => {
+		it('Are hidden by default.', () => {
+			const popover1 = <HTMLElement>document.createElement('div');
+			const popover2 = <HTMLElement>document.createElement('div');
+			const popover3 = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover1);
+			document.body.appendChild(popover2);
+			document.body.appendChild(popover3);
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('block');
+			expect(window.getComputedStyle(popover3).display).toBe('block');
+
+			popover1.popover = '';
+			popover2.popover = 'auto';
+			popover3.popover = 'manual';
+
+			expect(window.getComputedStyle(popover1).display).toBe('none');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+			expect(window.getComputedStyle(popover3).display).toBe('none');
+		});
+
+		it('Fire toggle events.', () => {
+			const popover1 = <HTMLElement>document.createElement('div');
+			document.body.appendChild(popover1);
+			popover1.popover = 'auto';
+
+			let count = 0;
+
+			popover1.addEventListener(
+				'toggle',
+				(event) => {
+					expect(event.type).toBe('toggle');
+					expect(event.target).toBe(popover1);
+
+					const tevent = <ToggleEvent>event;
+					expect(tevent.newState).toBe('open');
+					expect(tevent.oldState).toBe('closed');
+					++count;
+				},
+				{ once: true }
+			);
+			popover1.showPopover();
+
+			popover1.addEventListener(
+				'toggle',
+				(event) => {
+					expect(event.type).toBe('toggle');
+					expect(event.target).toBe(popover1);
+
+					const tevent = <ToggleEvent>event;
+					expect(tevent.newState).toBe('closed');
+					expect(tevent.oldState).toBe('open');
+					++count;
+				},
+				{ once: true }
+			);
+			popover1.hidePopover();
+
+			expect(count).toBe(2);
+		});
+	});
+
+	describe('Auto popover', () => {
+		it('Is hidden when a new auto popover is opened.', () => {
+			const popover1 = <HTMLElement>document.createElement('div');
+			const popover2 = <HTMLElement>document.createElement('div');
+
+			popover1.setAttribute('popover', 'auto');
+			popover2.setAttribute('popover', 'auto');
+
+			document.body.appendChild(popover1);
+			document.body.appendChild(popover2);
+
+			expect(window.getComputedStyle(popover1).display).toBe('none');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover1.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover2.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('none');
+			expect(window.getComputedStyle(popover2).display).toBe('block');
+		});
+
+		it('Does not affect manual popovers.', () => {
+			const popover1 = <HTMLElement>document.createElement('div');
+			const popover2 = <HTMLElement>document.createElement('div');
+
+			popover1.setAttribute('popover', 'manual');
+			popover2.setAttribute('popover', 'auto');
+
+			document.body.appendChild(popover1);
+			document.body.appendChild(popover2);
+
+			expect(window.getComputedStyle(popover1).display).toBe('none');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover1.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover2.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('block');
+		});
+
+		it('Is not affected by manual popovers.', () => {
+			const popover1 = <HTMLElement>document.createElement('div');
+			const popover2 = <HTMLElement>document.createElement('div');
+
+			popover1.setAttribute('popover', 'auto');
+			popover2.setAttribute('popover', 'manual');
+
+			document.body.appendChild(popover1);
+			document.body.appendChild(popover2);
+
+			expect(window.getComputedStyle(popover1).display).toBe('none');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover1.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('none');
+
+			popover2.showPopover();
+
+			expect(window.getComputedStyle(popover1).display).toBe('block');
+			expect(window.getComputedStyle(popover2).display).toBe('block');
+		});
+
+		it('Does not modify inline style.display when showing or hiding popover.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			expect(popover.style.display).toBe('');
+			expect(window.getComputedStyle(popover).display).toBe('none');
+
+			popover.showPopover();
+			expect(popover.style.display).toBe('');
+			expect(window.getComputedStyle(popover).display).toBe('block');
+
+			popover.hidePopover();
+			expect(popover.style.display).toBe('');
+			expect(window.getComputedStyle(popover).display).toBe('none');
+		});
+
+		it('Preserves custom inline display style when popover is open.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.setAttribute('popover', 'auto');
+			popover.style.display = 'flex';
+			document.body.appendChild(popover);
+
+			expect(window.getComputedStyle(popover).display).toBe('none');
+
+			popover.showPopover();
+			expect(popover.style.display).toBe('flex');
+			expect(window.getComputedStyle(popover).display).toBe('flex');
+
+			popover.hidePopover();
+			expect(popover.style.display).toBe('flex');
+			expect(window.getComputedStyle(popover).display).toBe('none');
+		});
+
+		it('Restores normal display style when popover attribute is removed.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			expect(window.getComputedStyle(popover).display).toBe('none');
+
+			popover.removeAttribute('popover');
+			expect(window.getComputedStyle(popover).display).toBe('block');
+
+			popover.popover = 'auto';
+			expect(window.getComputedStyle(popover).display).toBe('none');
+
+			popover.popover = null;
+			expect(window.getComputedStyle(popover).display).toBe('block');
+		});
+
+		it('togglePopover() supports options object with source and without force.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			const sourceBtn = document.createElement('button');
+			document.body.appendChild(sourceBtn);
+
+			let sourceReceived: EventTarget | null = null;
+			popover.addEventListener('beforetoggle', (event) => {
+				sourceReceived = (<ToggleEvent>event).source;
+			});
+
+			const opened = popover.togglePopover({ source: sourceBtn });
+			expect(opened).toBe(true);
+			expect(popover.matches(':popover-open')).toBe(true);
+			expect(sourceReceived).toBe(sourceBtn);
+
+			const closed = popover.togglePopover({ source: sourceBtn });
+			expect(closed).toBe(false);
+			expect(popover.matches(':popover-open')).toBe(false);
+		});
+
+		it('Supports onbeforetoggle and ontoggle event properties.', () => {
+			const popover = <HTMLElement>document.createElement('div');
+			popover.setAttribute('popover', 'auto');
+			document.body.appendChild(popover);
+
+			let beforeToggleCalls = 0;
+			let toggleCalls = 0;
+
+			popover.onbeforetoggle = () => {
+				beforeToggleCalls++;
+			};
+			popover.ontoggle = () => {
+				toggleCalls++;
+			};
+
+			expect(popover.onbeforetoggle).toBeDefined();
+			expect(popover.ontoggle).toBeDefined();
+
+			popover.showPopover();
+			expect(beforeToggleCalls).toBe(1);
+			expect(toggleCalls).toBe(1);
+
+			popover.hidePopover();
+			expect(beforeToggleCalls).toBe(2);
+			expect(toggleCalls).toBe(2);
 		});
 	});
 });

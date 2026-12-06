@@ -1,4 +1,6 @@
 import HTMLElement from '../html-element/HTMLElement.js';
+import HTMLElementUtility from '../html-element/HTMLElementUtility.js';
+import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import Event from '../../event/Event.js';
 import SubmitEvent from '../../event/events/SubmitEvent.js';
@@ -15,12 +17,16 @@ import RadioNodeList from './RadioNodeList.js';
 import WindowBrowserContext from '../../window/WindowBrowserContext.js';
 import ClassMethodBinder from '../../utilities/ClassMethodBinder.js';
 import Node from '../node/Node.js';
+import type Document from '../document/Document.js';
 import Element from '../element/Element.js';
 import EventTarget from '../../event/EventTarget.js';
 import type HTMLDialogElement from '../html-dialog-element/HTMLDialogElement.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
 import type HTMLTextAreaElement from '../html-text-area-element/HTMLTextAreaElement.js';
 import type HTMLOutputElement from '../html-output-element/HTMLOutputElement.js';
+import BrowserFrameURL from '../../browser/utilities/BrowserFrameURL.js';
+import DOMTokenList from '../../dom/DOMTokenList.js';
+import BrowserPageFactory from '../../browser/utilities/BrowserPageFactory.js';
 
 /**
  * HTML Form Element.
@@ -35,6 +41,8 @@ export default class HTMLFormElement extends HTMLElement {
 	// Internal properties.
 	public [PropertySymbol.elements]: HTMLFormControlsCollection | null = null;
 	public [PropertySymbol.proxy]: HTMLFormElement;
+	#isLockedForReset = false;
+	public [PropertySymbol.relList]: DOMTokenList | null = null;
 
 	/* eslint-enable jsdoc/require-jsdoc */
 
@@ -403,6 +411,49 @@ export default class HTMLFormElement extends HTMLElement {
 	}
 
 	/**
+	 * Returns rel.
+	 *
+	 * @returns Rel.
+	 */
+	public get rel(): string {
+		return this.getAttribute('rel') || '';
+	}
+
+	/**
+	 * Sets rel.
+	 *
+	 * @param rel Rel.
+	 */
+	public set rel(rel: string) {
+		this.setAttribute('rel', rel);
+	}
+
+	/**
+	 * Returns rel list.
+	 *
+	 * @returns Rel list.
+	 */
+	public get relList(): DOMTokenList {
+		if (!this[PropertySymbol.relList]) {
+			this[PropertySymbol.relList] = new DOMTokenList(
+				PropertySymbol.illegalConstructor,
+				this,
+				'rel'
+			);
+		}
+		return <DOMTokenList>this[PropertySymbol.relList];
+	}
+
+	/**
+	 * Sets rel list.
+	 *
+	 * @param value Value.
+	 */
+	public set relList(value: string) {
+		this.setAttribute('rel', value);
+	}
+
+	/**
 	 * Submits form. No submit event is raised. In particular, the form's "submit" event handler is not run.
 	 */
 	public submit(): void {
@@ -414,27 +465,48 @@ export default class HTMLFormElement extends HTMLElement {
 	 *
 	 * @param [submitter] Submitter.
 	 */
-	public requestSubmit(submitter?: HTMLInputElement | HTMLButtonElement): void {
+	public requestSubmit(submitter?: HTMLInputElement | HTMLButtonElement | null): void {
 		const noValidate = submitter?.formNoValidate || this.noValidate;
 		if (noValidate || this.checkValidity()) {
 			const event = new SubmitEvent('submit', {
 				bubbles: true,
 				cancelable: true,
-				submitter: submitter || this[PropertySymbol.proxy]
+				submitter: submitter ?? undefined
 			});
 
 			this.dispatchEvent(event);
 
 			if (!event.defaultPrevented) {
-				this.#submit(submitter);
+				this.#submit(submitter ?? undefined);
 			}
 		}
 	}
 
 	/**
 	 * Resets form.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset
 	 */
 	public reset(): void {
+		// A "reset" event listener that calls reset() again should not reset the form again.
+		if (this.#isLockedForReset) {
+			return;
+		}
+
+		this.#isLockedForReset = true;
+
+		let isCancelled: boolean;
+
+		try {
+			isCancelled = !this.dispatchEvent(new Event('reset', { bubbles: true, cancelable: true }));
+		} finally {
+			this.#isLockedForReset = false;
+		}
+
+		if (isCancelled) {
+			return;
+		}
+
 		for (const element of this[PropertySymbol.getFormControlItems]()) {
 			switch (element[PropertySymbol.tagName]) {
 				case 'TEXTAREA':
@@ -449,23 +521,20 @@ export default class HTMLFormElement extends HTMLElement {
 						PropertySymbol.defaultValue
 					];
 					break;
-				case 'SELECT':
-					let hasSelectedAttribute = false;
-					for (const option of (<HTMLSelectElement>element).options) {
-						if (option.hasAttribute('selected')) {
-							hasSelectedAttribute = true;
-							option.selected = true;
-							break;
-						}
+				case 'SELECT': {
+					const selectElement = <HTMLSelectElement>element;
+					// HTML reset algorithm for select: reset each option's selectedness to
+					// its "selected" content attribute, clear its dirtiness, then let the
+					// selectedness-setting algorithm apply display-size / disabled / last-wins.
+					for (const option of selectElement.options) {
+						option[PropertySymbol.setSelectedness](option.hasAttributeNS(null, 'selected'));
+						option[PropertySymbol.dirtyness] = false;
 					}
-					if (!hasSelectedAttribute && (<HTMLSelectElement>element).options.length > 0) {
-						(<HTMLSelectElement>element).options[0].selected = true;
-					}
+					selectElement[PropertySymbol.updateSelectedness]();
 					break;
+				}
 			}
 		}
-
-		this.dispatchEvent(new Event('reset', { bubbles: true, cancelable: true }));
 	}
 
 	/**
@@ -515,26 +584,60 @@ export default class HTMLFormElement extends HTMLElement {
 	 * @returns Form control items.
 	 */
 	public [PropertySymbol.getFormControlItems](): THTMLFormControlElement[] {
+		// A descendant carrying `form="other"` is owned by that other form, not this one; a
+		// `form="thisId"` control elsewhere in the same tree is owned by this one. getFormOwner()
+		// is the single source of truth for both, so `.elements` matches every control's `.form`.
+		const owner = this[PropertySymbol.proxy] || this;
 		const elements = <THTMLFormControlElement[]>(
 			QuerySelector.querySelectorAll(this, 'input,select,textarea,button,fieldset,object,output')[
 				PropertySymbol.items
-			].slice()
+			].filter(
+				(element) => HTMLFormControlElementUtility.getFormOwner(<HTMLElement>element) === owner
+			)
 		);
 
-		if (this[PropertySymbol.isConnected]) {
-			const id = this.getAttribute('id');
-			if (id) {
-				for (const element of <THTMLFormControlElement[]>(
-					QuerySelector.querySelectorAll(
-						this[PropertySymbol.ownerDocument],
-						`input[form="${id}"],select[form="${id}"],textarea[form="${id}"],button[form="${id}"],fieldset[form="${id}"],object[form="${id}"],output[form="${id}"]`
-					)[PropertySymbol.items]
-				)) {
-					if (!elements.includes(element)) {
-						elements.push(element);
-					}
+		// Form-associated custom elements are "listed" per spec, but aren't matched by the fixed
+		// tag-name selector above (their tag name isn't known ahead of time) - find them by the
+		// [formAssociated] flag CustomElementRegistry.define() sets instead.
+		const hasFormAssociatedCustomElements =
+			!!this[PropertySymbol.window].customElements?.[PropertySymbol.formAssociated];
+		const addFormAssociatedCustomElements = (root: Element | Document, selector: string): void => {
+			if (!hasFormAssociatedCustomElements) {
+				return;
+			}
+			for (const element of <THTMLFormControlElement[]>(
+				QuerySelector.querySelectorAll(root, selector)[PropertySymbol.items]
+			)) {
+				if (
+					HTMLElementUtility.isFormAssociatedCustomElement(<HTMLElement>element) &&
+					!elements.includes(element) &&
+					HTMLFormControlElementUtility.getFormOwner(<HTMLElement>element) === owner
+				) {
+					elements.push(element);
 				}
 			}
+		};
+
+		addFormAssociatedCustomElements(this, '*');
+
+		const id = this.getAttribute('id');
+		if (id) {
+			const root = <Element>(<unknown>this.getRootNode());
+			for (const element of <THTMLFormControlElement[]>(
+				QuerySelector.querySelectorAll(
+					root,
+					`input[form="${id}"],select[form="${id}"],textarea[form="${id}"],button[form="${id}"],fieldset[form="${id}"],object[form="${id}"],output[form="${id}"]`
+				)[PropertySymbol.items]
+			)) {
+				if (
+					!elements.includes(element) &&
+					HTMLFormControlElementUtility.getFormOwner(<HTMLElement>element) === owner
+				) {
+					elements.push(element);
+				}
+			}
+
+			addFormAssociatedCustomElements(root, `*[form="${id}"]`);
 		}
 
 		return elements;
@@ -601,7 +704,8 @@ export default class HTMLFormElement extends HTMLElement {
 		const action = submitter?.hasAttribute('formaction')
 			? submitter?.formAction || this.action
 			: this.action;
-		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
+		const window = this[PropertySymbol.window];
+		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
 
 		if (!browserFrame) {
 			return;
@@ -614,7 +718,8 @@ export default class HTMLFormElement extends HTMLElement {
 			return;
 		}
 
-		const formData = new this[PropertySymbol.window].FormData(this, submitter);
+		const formData = new window.FormData(this, submitter);
+		const windowClass = <typeof BrowserWindow>window.constructor;
 		let targetFrame: IBrowserFrame;
 
 		switch (submitter?.formTarget || this.target) {
@@ -629,14 +734,22 @@ export default class HTMLFormElement extends HTMLElement {
 				targetFrame = browserFrame.parentFrame ?? browserFrame;
 				break;
 			case '_blank':
-				const newPage = browserFrame.page.context.newPage();
+				const noreferrer = this.relList.contains('noreferrer') || this.relList.contains('noopener');
+				const newPage = BrowserPageFactory.createBlankPage(browserFrame, {
+					noreferrer
+				});
 				targetFrame = newPage.mainFrame;
-				targetFrame[PropertySymbol.openerFrame] = browserFrame;
 				break;
 		}
 
+		const url = BrowserFrameURL.getRelativeURL(browserFrame, action);
+
+		if (targetFrame.page.mainFrame === targetFrame && url.protocol === 'data:') {
+			browserFrame.window.console.error('Not allowed to navigate top frame to data URL: ' + url);
+			return;
+		}
+
 		if (method === 'get') {
-			const url = new URL(action);
 			url.search = '';
 
 			for (const [key, value] of formData) {
@@ -646,30 +759,28 @@ export default class HTMLFormElement extends HTMLElement {
 			}
 
 			BrowserFrameNavigator.navigate({
-				windowClass: <typeof BrowserWindow>(
-					this[PropertySymbol.ownerDocument][PropertySymbol.defaultView]?.constructor
-				),
+				windowClass,
 				frame: targetFrame,
+				sourceFrame: browserFrame,
 				url: url.href,
 				goToOptions: {
-					referrer: browserFrame.page.mainFrame.window.location.origin
+					referrer: BrowserFrameURL.getSerializedOrigin(browserFrame)
 				}
-			});
+			}).catch((error) => browserFrame.page.console.error(error));
 
 			return;
 		}
 
 		BrowserFrameNavigator.navigate({
-			windowClass: <typeof BrowserWindow>(
-				this[PropertySymbol.ownerDocument][PropertySymbol.defaultView]?.constructor
-			),
+			windowClass,
 			frame: targetFrame,
+			sourceFrame: browserFrame,
 			method: method,
 			url: action,
 			formData,
 			goToOptions: {
-				referrer: browserFrame.page.mainFrame.window.location.origin
+				referrer: BrowserFrameURL.getSerializedOrigin(browserFrame)
 			}
-		});
+		}).catch((error) => browserFrame.page.console.error(error));
 	}
 }

@@ -1,4 +1,5 @@
 import HTMLElement from '../html-element/HTMLElement.js';
+import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import type HTMLFormElement from '../html-form-element/HTMLFormElement.js';
 import ValidityState from '../../validity-state/ValidityState.js';
@@ -53,6 +54,8 @@ export default class HTMLSelectElement extends HTMLElement {
 			EventTarget
 		]);
 
+		const customProperties = new Set<string | symbol>();
+
 		const proxy = new Proxy(this, {
 			get: (target, property) => {
 				if (property in target || typeof property === 'symbol') {
@@ -68,14 +71,22 @@ export default class HTMLSelectElement extends HTMLElement {
 				methodBinder.bind(property);
 
 				if (typeof property === 'symbol') {
+					const isNew = !(property in target);
 					(<any>target)[property] = newValue;
+					if (isNew) {
+						customProperties.add(property);
+					}
 					return true;
 				}
 
 				const index = Number(property);
 
 				if (isNaN(index)) {
+					const isNew = !(property in target);
 					(<any>target)[property] = newValue;
+					if (isNew) {
+						customProperties.add(property);
+					}
 					return true;
 				}
 
@@ -109,16 +120,24 @@ export default class HTMLSelectElement extends HTMLElement {
 			deleteProperty(target, property): boolean {
 				if (typeof property === 'symbol') {
 					delete (<any>target)[property];
+					customProperties.delete(property);
 					return true;
 				}
 				const index = Number(property);
 				if (isNaN(index)) {
 					delete (<any>target)[property];
+					customProperties.delete(property);
 				}
 				return true;
 			},
-			ownKeys(target): string[] {
-				return Object.keys(QuerySelector.querySelectorAll(target, 'option')[PropertySymbol.items]);
+			ownKeys(target): (string | symbol)[] {
+				const keys: (string | symbol)[] = Object.keys(
+					QuerySelector.querySelectorAll(target, 'option')[PropertySymbol.items]
+				);
+				for (const property of customProperties) {
+					keys.push(property);
+				}
+				return keys;
 			},
 			has(target, property): boolean {
 				if (property in target) {
@@ -140,10 +159,23 @@ export default class HTMLSelectElement extends HTMLElement {
 			defineProperty(target, property, descriptor): boolean {
 				methodBinder.preventBinding(property);
 
+				if (typeof property === 'symbol') {
+					const isNew = !(property in target);
+					Object.defineProperty(target, property, descriptor);
+					if (isNew) {
+						customProperties.add(property);
+					}
+					return true;
+				}
+
 				const index = Number(property);
 
 				if (isNaN(index)) {
+					const isNew = !(property in target);
 					Object.defineProperty(target, property, descriptor);
+					if (isNew) {
+						customProperties.add(property);
+					}
 					return true;
 				}
 
@@ -175,28 +207,26 @@ export default class HTMLSelectElement extends HTMLElement {
 				return true;
 			},
 			getOwnPropertyDescriptor(target, property): PropertyDescriptor | undefined {
-				if (property in target) {
+				if (typeof property === 'symbol') {
 					return Object.getOwnPropertyDescriptor(target, property);
 				}
 
 				const index = Number(property);
 
-				if (isNaN(index)) {
-					return;
+				if (!isNaN(index)) {
+					const options = QuerySelector.querySelectorAll(target, 'option')[PropertySymbol.items];
+
+					if (options[index]) {
+						return {
+							value: options[index],
+							writable: true,
+							enumerable: true,
+							configurable: true
+						};
+					}
 				}
 
-				const options = QuerySelector.querySelectorAll(target, 'option')[PropertySymbol.items];
-
-				if (!options[index]) {
-					return;
-				}
-
-				return {
-					value: options[index],
-					writable: true,
-					enumerable: true,
-					configurable: true
-				};
+				return Object.getOwnPropertyDescriptor(target, property);
 			}
 		});
 
@@ -341,6 +371,30 @@ export default class HTMLSelectElement extends HTMLElement {
 	}
 
 	/**
+	 * Returns size.
+	 *
+	 * @returns Size.
+	 */
+	public get size(): number {
+		const size = this.getAttribute('size');
+		if (size === null) {
+			return 0;
+		}
+		const parsed = parseInt(size, 10);
+		return isNaN(parsed) || parsed < 0 ? 0 : parsed;
+	}
+
+	/**
+	 * Sets size.
+	 *
+	 * @param size Size.
+	 */
+	public set size(size: number) {
+		const value = Math.trunc(Number(size));
+		this.setAttribute('size', String(isNaN(value) ? 0 : Math.max(0, value)));
+	}
+
+	/**
 	 * Returns autofocus.
 	 *
 	 * @returns Autofocus.
@@ -424,11 +478,11 @@ export default class HTMLSelectElement extends HTMLElement {
 		for (let i = 0, max = options.length; i < max; i++) {
 			const option = <HTMLOptionElement>options[i];
 			if (option.value === value) {
-				option[PropertySymbol.selectedness] = true;
+				option[PropertySymbol.setSelectedness](true);
 				option[PropertySymbol.dirtyness] = true;
 				this[PropertySymbol.selectedIndex] = i;
 			} else {
-				option[PropertySymbol.selectedness] = false;
+				option[PropertySymbol.setSelectedness](false);
 			}
 		}
 	}
@@ -460,12 +514,12 @@ export default class HTMLSelectElement extends HTMLElement {
 
 		if (typeof selectedIndex === 'number' && !isNaN(selectedIndex)) {
 			for (let i = 0, max = options.length; i < max; i++) {
-				(<HTMLOptionElement>options[i])[PropertySymbol.selectedness] = false;
+				(<HTMLOptionElement>options[i])[PropertySymbol.setSelectedness](false);
 			}
 
 			const selectedOption = <HTMLOptionElement>options[selectedIndex];
 			if (selectedOption) {
-				selectedOption[PropertySymbol.selectedness] = true;
+				selectedOption[PropertySymbol.setSelectedness](true);
 				selectedOption[PropertySymbol.dirtyness] = true;
 				this[PropertySymbol.selectedIndex] = selectedIndex;
 			}
@@ -523,14 +577,7 @@ export default class HTMLSelectElement extends HTMLElement {
 	 * @returns Form.
 	 */
 	public get form(): HTMLFormElement | null {
-		if (this[PropertySymbol.formNode]) {
-			return this[PropertySymbol.formNode];
-		}
-		const id = this.getAttribute('form');
-		if (!id || !this[PropertySymbol.isConnected]) {
-			return null;
-		}
-		return <HTMLFormElement>this[PropertySymbol.ownerDocument].getElementById(id);
+		return HTMLFormControlElementUtility.getFormOwner(this);
 	}
 
 	/**
@@ -573,46 +620,36 @@ export default class HTMLSelectElement extends HTMLElement {
 	/**
 	 * Adds new option to options collection.
 	 *
+	 * @see https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-add
 	 * @param element HTMLOptionElement to add.
 	 * @param before HTMLOptionElement or index number.
 	 */
 	public add(element: HTMLOptionElement, before?: number | HTMLOptionElement): void {
 		const options = QuerySelector.querySelectorAll(this, 'option')[PropertySymbol.items];
-
-		if (!before && before !== 0) {
-			const childNodes = this[PropertySymbol.nodeArray];
-
-			while (childNodes.length) {
-				this[PropertySymbol.removeChild](childNodes[0]);
-			}
-
-			for (const option of options) {
-				this[PropertySymbol.appendChild](option);
-			}
-
-			this[PropertySymbol.appendChild](element);
-
-			return;
-		}
-
 		const window = this[PropertySymbol.window];
 
-		if (typeof before !== 'number') {
-			if (!(before instanceof HTMLOptionElement)) {
-				throw new window.DOMException(
-					"Failed to execute 'add' on 'HTMLFormElement': The node before which the new node is to be inserted before is not an 'HTMLOptionElement'."
-				);
+		// An index of -1 means that the element should be appended at the end.
+		let referenceIndex = -1;
+
+		if (before || before === 0) {
+			if (typeof before !== 'number') {
+				if (!(before instanceof HTMLOptionElement)) {
+					throw new window.DOMException(
+						"Failed to execute 'add' on 'HTMLFormElement': The node before which the new node is to be inserted before is not an 'HTMLOptionElement'."
+					);
+				}
+
+				referenceIndex = options.indexOf(<HTMLOptionElement>before);
+
+				if (referenceIndex === -1) {
+					throw new window.DOMException(
+						"Failed to execute 'add' on 'HTMLFormElement': The node before which the new node is to be inserted before is not a child of this node."
+					);
+				}
+			} else if (options[before]) {
+				// An index that doesn't match an option is treated as "null", which appends the element.
+				referenceIndex = before;
 			}
-
-			before = options.indexOf(<HTMLOptionElement>before);
-		}
-
-		const optionsElement = options[before];
-
-		if (!optionsElement) {
-			throw new window.DOMException(
-				"Failed to execute 'add' on 'HTMLFormElement': The node before which the new node is to be inserted before is not a child of this node."
-			);
 		}
 
 		const childNodes = this[PropertySymbol.nodeArray];
@@ -622,10 +659,14 @@ export default class HTMLSelectElement extends HTMLElement {
 		}
 
 		for (let i = 0, max = options.length; i < max; i++) {
-			if (i === before) {
+			if (i === referenceIndex) {
 				this[PropertySymbol.appendChild](element);
 			}
 			this[PropertySymbol.appendChild](options[i]);
+		}
+
+		if (referenceIndex === -1) {
+			this[PropertySymbol.appendChild](element);
 		}
 	}
 
@@ -700,6 +741,13 @@ export default class HTMLSelectElement extends HTMLElement {
 	 */
 	public [PropertySymbol.updateSelectedness](selectedOption?: HTMLOptionElement | null): void {
 		const isMultiple = this.hasAttribute('multiple');
+
+		// Callers on the connect/disconnect path (HTMLOptionElement) run before Node.appendChild()
+		// / removeChild() report the mutation that invalidates this cache, so the option list read
+		// below can still be missing (or still contain) the option whose connection triggered the
+		// call. Refresh it here, where the "must see a current option list" invariant lives.
+		this[PropertySymbol.clearCache]();
+
 		const options = QuerySelector.querySelectorAll(this, 'option')[PropertySymbol.items];
 		const selected: HTMLOptionElement[] = [];
 
@@ -712,7 +760,7 @@ export default class HTMLSelectElement extends HTMLElement {
 				const option = <HTMLOptionElement>options[i];
 
 				if (selectedOption) {
-					option[PropertySymbol.selectedness] = option === selectedOption;
+					option[PropertySymbol.setSelectedness](option === selectedOption);
 
 					if (option === selectedOption) {
 						this[PropertySymbol.selectedIndex] = i;
@@ -721,6 +769,13 @@ export default class HTMLSelectElement extends HTMLElement {
 
 				if (option[PropertySymbol.selectedness]) {
 					selected.push(option);
+
+					// selectedness may already be set with no selectedOption passed (e.g. the parser
+					// sets `selected` before the option connects); keep the cached index on the
+					// sole selected one.
+					if (!selectedOption) {
+						this[PropertySymbol.selectedIndex] = i;
+					}
 				}
 			}
 		}
@@ -744,18 +799,25 @@ export default class HTMLSelectElement extends HTMLElement {
 				}
 
 				if (!disabled) {
-					option[PropertySymbol.selectedness] = true;
+					option[PropertySymbol.setSelectedness](true);
 					this[PropertySymbol.selectedIndex] = i;
 					break;
 				}
 			}
 		} else if (selected.length >= 2) {
+			// Single-selection <select>: per spec the last option in tree order with selectedness
+			// stays selected; `selected` is built in tree order, so that is its last entry.
+			const lastSelected = selected[selected.length - 1];
+
 			this[PropertySymbol.selectedIndex] = -1;
 
 			for (let i = 0, max = options.length; i < max; i++) {
-				(<HTMLOptionElement>options[i])[PropertySymbol.selectedness] = i === selected.length - 1;
+				const option = <HTMLOptionElement>options[i];
+				const isSelected = option === lastSelected;
 
-				if (i === selected.length - 1) {
+				option[PropertySymbol.setSelectedness](isSelected);
+
+				if (isSelected) {
 					this[PropertySymbol.selectedIndex] = i;
 				}
 			}

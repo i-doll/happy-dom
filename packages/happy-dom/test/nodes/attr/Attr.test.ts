@@ -58,6 +58,55 @@ describe('Attr', () => {
 			attr[PropertySymbol.value] = 'value';
 			expect(attr.value).toBe('value');
 		});
+
+		it('Returns empty string by default per DOM spec.', () => {
+			const attr = document.createAttribute('test');
+			expect(attr.value).toBe('');
+		});
+	});
+
+	describe('set value()', () => {
+		it('Sets value.', () => {
+			const attr = document.createAttribute('test');
+			attr.value = 'newValue';
+			expect(attr.value).toBe('newValue');
+		});
+
+		it('Converts null to string "null" per browser behavior.', () => {
+			const attr = document.createAttribute('test');
+			attr.value = <string>(<unknown>null);
+			expect(attr.value).toBe('null');
+		});
+	});
+
+	describe('get nodeValue()', () => {
+		it('Returns the attribute value.', () => {
+			const attr = document.createAttribute('test');
+			attr[PropertySymbol.value] = 'value';
+			expect(attr.nodeValue).toBe('value');
+		});
+
+		it('Returns an empty string when set to an empty string.', () => {
+			const attr = document.createAttribute('test');
+			attr[PropertySymbol.value] = '';
+			expect(attr.nodeValue).toBe('');
+		});
+	});
+
+	describe('set nodeValue()', () => {
+		it('Sets the attribute value.', () => {
+			const attr = document.createAttribute('test');
+			attr.nodeValue = 'value';
+			expect(attr.value).toBe('value');
+			expect(attr[PropertySymbol.value]).toBe('value');
+		});
+
+		it('Treats null as an empty string.', () => {
+			const attr = document.createAttribute('test');
+			attr[PropertySymbol.value] = 'value';
+			(<{ nodeValue: string | null }>(<unknown>attr)).nodeValue = null;
+			expect(attr.value).toBe('');
+		});
 	});
 
 	describe('get specified()', () => {

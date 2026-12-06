@@ -1,7 +1,10 @@
 import type Element from '../nodes/element/Element.js';
 import * as PropertySymbol from '../PropertySymbol.js';
+import DOMException from '../exception/DOMException.js';
+import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 
 const ATTRIBUTE_SPLIT_REGEXP = /[\t\f\n\r ]+/;
+const ASCII_WHITESPACE_REGEXP = /[\t\f\n\r ]/;
 const EMPTY_STRING_ARRAY: string[] = <string[]>(<unknown>Object.freeze([]));
 
 const DOM_TOKEN_LIST_PROXY_HANDLER: ProxyHandler<DOMTokenList> = {
@@ -82,6 +85,47 @@ const DOM_TOKEN_LIST_PROXY_HANDLER: ProxyHandler<DOMTokenList> = {
 };
 
 /**
+ * Validates a token.
+ *
+ * @see https://dom.spec.whatwg.org/#interface-domtokenlist
+ * @param ownerElement Owner element.
+ * @param token Token.
+ */
+function validateToken(ownerElement: Element, token: string): void {
+	if (token === '') {
+		const DOMExceptionClass = ownerElement[PropertySymbol.window]?.DOMException ?? DOMException;
+		throw new DOMExceptionClass(
+			'The token provided must not be empty.',
+			DOMExceptionNameEnum.syntaxError
+		);
+	}
+	if (ASCII_WHITESPACE_REGEXP.test(token)) {
+		const DOMExceptionClass = ownerElement[PropertySymbol.window]?.DOMException ?? DOMException;
+		throw new DOMExceptionClass(
+			`The token provided ('${token}') contains HTML space characters, which are not valid in tokens.`,
+			DOMExceptionNameEnum.invalidCharacterError
+		);
+	}
+}
+
+/**
+ * Stringifies and validates tokens.
+ *
+ * @param ownerElement Owner element.
+ * @param tokens Tokens.
+ * @returns String tokens.
+ */
+function getValidatedTokens(ownerElement: Element, tokens: unknown[]): string[] {
+	const stringTokens: string[] = new Array(tokens.length);
+	for (let i = 0, max = tokens.length; i < max; i++) {
+		const token = typeof tokens[i] === 'string' ? <string>tokens[i] : String(tokens[i]);
+		validateToken(ownerElement, token);
+		stringTokens[i] = token;
+	}
+	return stringTokens;
+}
+
+/**
  * DOM Token List.
  *
  * Reference:
@@ -93,7 +137,7 @@ export default class DOMTokenList {
 	private [PropertySymbol.ownerElement]: Element;
 	private [PropertySymbol.attributeName]: string;
 	private [PropertySymbol.cache]: { items: string[]; attributeValue: string } | null = null;
-	private [PropertySymbol.supports]: string[];
+	private [PropertySymbol.supports]: string[] | null;
 	private [PropertySymbol.proxy]?: this;
 
 	/**
@@ -116,7 +160,7 @@ export default class DOMTokenList {
 
 		this[PropertySymbol.ownerElement] = ownerElement;
 		this[PropertySymbol.attributeName] = attributeName;
-		this[PropertySymbol.supports] = supports || EMPTY_STRING_ARRAY;
+		this[PropertySymbol.supports] = supports ?? null;
 
 		const proxy = <this>new Proxy(this, DOM_TOKEN_LIST_PROXY_HANDLER);
 		this[PropertySymbol.proxy] = proxy;
@@ -178,16 +222,24 @@ export default class DOMTokenList {
 	 * @param newToken NewToken.
 	 */
 	public replace(token: string, newToken: string): boolean {
+		const owner = this[PropertySymbol.ownerElement];
+		token = String(token);
+		newToken = String(newToken);
+		validateToken(owner, token);
+		validateToken(owner, newToken);
+
 		const list = this[PropertySymbol.getTokenList]().slice();
 		const index = list.indexOf(token);
 		if (index === -1) {
 			return false;
 		}
-		list[index] = newToken;
-		this[PropertySymbol.ownerElement].setAttribute(
-			this[PropertySymbol.attributeName],
-			list.join(' ')
-		);
+		const newIndex = list.indexOf(newToken);
+		if (newIndex !== -1 && newIndex !== index) {
+			list.splice(index, 1);
+		} else {
+			list[index] = newToken;
+		}
+		owner.setAttribute(this[PropertySymbol.attributeName], list.join(' '));
 		return true;
 	}
 
@@ -197,7 +249,13 @@ export default class DOMTokenList {
 	 * @param token Token.
 	 */
 	public supports(token: string): boolean {
-		return this[PropertySymbol.supports].includes(token);
+		const supports = this[PropertySymbol.supports];
+		if (!supports) {
+			throw new TypeError(
+				`Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.`
+			);
+		}
+		return supports.includes(String(token).toLowerCase());
 	}
 
 	/**
@@ -246,14 +304,18 @@ export default class DOMTokenList {
 	 * @param tokens Tokens.
 	 */
 	public add(...tokens: string[]): void {
-		const tokenLen = tokens.length;
 		const owner = this[PropertySymbol.ownerElement];
+		tokens = getValidatedTokens(owner, tokens);
+		const tokenLen = tokens.length;
 		const attrName = this[PropertySymbol.attributeName];
 		const currentAttr = owner.getAttribute(attrName);
 
 		if (!currentAttr) {
 			if (tokenLen === 0) {
-				owner.setAttribute(attrName, '');
+				// The attribute is not created when the token set is empty.
+				if (currentAttr === '') {
+					owner.setAttribute(attrName, '');
+				}
 				return;
 			}
 			if (tokenLen === 1) {
@@ -297,6 +359,15 @@ export default class DOMTokenList {
 	 * @param tokens Tokens.
 	 */
 	public remove(...tokens: string[]): void {
+		const owner = this[PropertySymbol.ownerElement];
+		tokens = getValidatedTokens(owner, tokens);
+		const attrName = this[PropertySymbol.attributeName];
+
+		// The attribute is not created when it doesn't exist and the token set is empty.
+		if (owner.getAttribute(attrName) === null) {
+			return;
+		}
+
 		const list = this[PropertySymbol.getTokenList]();
 		const tokenLen = tokens.length;
 		let newList: string[];
@@ -313,10 +384,7 @@ export default class DOMTokenList {
 			newList = list.filter((item) => !tokensToRemove.has(item));
 		}
 
-		this[PropertySymbol.ownerElement].setAttribute(
-			this[PropertySymbol.attributeName],
-			newList.join(' ')
-		);
+		owner.setAttribute(attrName, newList.join(' '));
 	}
 
 	/**
@@ -326,7 +394,7 @@ export default class DOMTokenList {
 	 * @returns TRUE if it contains.
 	 */
 	public contains(className: string): boolean {
-		return this[PropertySymbol.getTokenList]().includes(className);
+		return this[PropertySymbol.getTokenList]().includes(String(className));
 	}
 
 	/**
@@ -337,12 +405,16 @@ export default class DOMTokenList {
 	 * @returns A boolean value, `true` or `false`, indicating whether class name is in the list after the call or not.
 	 */
 	public toggle(token: string, force?: boolean): boolean {
-		let shouldAdd: boolean;
+		token = String(token);
+		validateToken(this[PropertySymbol.ownerElement], token);
 
-		if (force !== undefined) {
-			shouldAdd = force;
-		} else {
-			shouldAdd = !this.contains(token);
+		const contains = this.contains(token);
+		const shouldAdd = force !== undefined ? !!force : !contains;
+
+		// The attribute is left untouched when the token set doesn't change.
+		// @see https://dom.spec.whatwg.org/#dom-domtokenlist-toggle
+		if (shouldAdd === contains) {
+			return contains;
 		}
 
 		if (shouldAdd) {

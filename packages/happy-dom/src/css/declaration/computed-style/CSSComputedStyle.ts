@@ -12,7 +12,9 @@ import type CSSMediaRule from '../../rules/CSSMediaRule.js';
 import type CSSRule from '../../CSSRule.js';
 import type CSSStyleRule from '../../rules/CSSStyleRule.js';
 import CSSComputedStyleElementDefault from './config/CSSComputedStyleElementDefault.js';
+import CSSComputedStyleUserAgent from './config/CSSComputedStyleUserAgent.js';
 import CSSComputedStyleInheritedProperties from './config/CSSComputedStyleInheritedProperties.js';
+import CSSComputedStyleInitialValues from './config/CSSComputedStyleInitialValues.js';
 import CSSComputedStyleMeasurementProperties from './config/CSSComputedStyleMeasurementProperties.js';
 import CSSTextParser from '../utilities/CSSTextParser.js';
 import QuerySelector from '../../../query-selector/QuerySelector.js';
@@ -44,6 +46,7 @@ interface IParsedDeclarations {
 	rules: Array<{ name: string; value: string; important: boolean }>;
 	variables: { [k: string]: string };
 	hasVariables: boolean;
+	hasInherit: boolean;
 	resolvedEntries: IResolvedEntry[] | null;
 }
 
@@ -61,6 +64,7 @@ interface IStyleSheetRuleIndex {
 	byTag: Map<string, IIndexedStyleEntry[]>;
 	universal: IIndexedStyleEntry[];
 	conditionalRules: Array<{ rule: CSSRule; order: number }>;
+	hasSiblingSelectors: boolean;
 }
 
 type IMatchedRule = {
@@ -75,6 +79,23 @@ type IStyleAndElement = {
 	matchedRules: IMatchedRule[];
 	propertyManager: CSSPropertyManager | null;
 };
+
+/**
+ * Prepended to the default element CSS, as the initial value of "display" is "inline".
+ */
+const INITIAL_DISPLAY_CSS = 'display: inline;';
+
+/**
+ * Returns "true" if a selector may contain a sibling combinator ("+" or "~"), which makes the computed style depend on previous siblings.
+ *
+ * Other uses of the characters (e.g. ":nth-child(2n+1)") only cause unnecessary cache invalidation.
+ *
+ * @param selectorText Selector text.
+ * @returns "true" if the selector may contain a sibling combinator.
+ */
+function hasSiblingCombinator(selectorText: string): boolean {
+	return selectorText.indexOf('+') !== -1 || selectorText.indexOf('~') !== -1;
+}
 
 const DEFAULT_CSS_PARSED_CACHE: Map<string, IParsedDeclarations> = new Map();
 
@@ -155,7 +176,165 @@ function buildParsedDeclarations(cssText: string): IParsedDeclarations {
 		}
 	}
 
-	return { cssText, rules, variables, hasVariables, resolvedEntries };
+	return {
+		cssText,
+		rules,
+		variables,
+		hasVariables,
+		hasInherit: cssText.indexOf('inherit') !== -1,
+		resolvedEntries
+	};
+}
+
+/**
+ * Returns the value a declaration with the "inherit" keyword takes from the parent's inherited properties.
+ *
+ * @param parentInherited Inherited properties of the parent.
+ * @param name Property name.
+ * @returns Value, or null if the parent has no value to inherit.
+ */
+function getInheritValue(
+	parentInherited: { [k: string]: { value: string; important: boolean } } | null,
+	name: string
+): string | null {
+	if (parentInherited === null) {
+		return null;
+	}
+	const direct = parentInherited[name];
+	if (direct) {
+		return direct.value;
+	}
+	// Shorthands (e.g. "font") are composed from their longhands.
+	const parentPropertyManager = new CSSPropertyManager();
+	parentPropertyManager.properties = parentInherited;
+	return parentPropertyManager.get(name)?.value || null;
+}
+
+/**
+ * Adds the declarations of the user agent rules that match an element.
+ *
+ * @param element Element.
+ * @param parsedChunks Parsed declarations to add to.
+ * @param important "true" to add the rules with important declarations, "false" to add the others.
+ */
+function addUserAgentDeclarations(
+	element: Element,
+	parsedChunks: IParsedDeclarations[],
+	important: boolean
+): void {
+	for (let i = 0, max = CSSComputedStyleUserAgent.length; i < max; i++) {
+		const rule = CSSComputedStyleUserAgent[i];
+		if (
+			rule.important === important &&
+			element.hasAttribute(rule.attribute) &&
+			QuerySelector.matches(element, rule.selector, { ignoreErrors: true })
+		) {
+			parsedChunks.push(getParsedDefaultCSS(rule.cssText));
+		}
+	}
+}
+
+/**
+ * Computes the custom properties declared on an element.
+ *
+ * The var() references in a custom property are substituted on the element that declares it, against the custom properties of that same element, so that children inherit the substituted values. Custom properties in a reference cycle are invalid, which is represented by an empty string so that they hide a value further up the tree.
+ *
+ * @see https://www.w3.org/TR/css-variables-1/#cycles
+ * @param parsedChunks Parsed declarations of the element in cascade order.
+ * @param inherited Computed custom properties inherited from the parent element.
+ * @returns Computed values of the declared custom properties, or null if none are declared.
+ */
+function computeDeclaredVariables(
+	parsedChunks: IParsedDeclarations[],
+	inherited: { [k: string]: string } | null
+): { [k: string]: string } | null {
+	let declared: { [k: string]: string } | null = null;
+	let importantNames: Set<string> | null = null;
+	for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
+		if (!parsedChunks[c].hasVariables) {
+			continue;
+		}
+		const rules = parsedChunks[c].rules;
+		for (let r = 0, rMax = rules.length; r < rMax; r++) {
+			const rule = rules[r];
+			const name = rule.name;
+			if (name.charCodeAt(0) !== 45 || name.charCodeAt(1) !== 45) {
+				continue;
+			}
+			if (rule.important || importantNames === null || !importantNames.has(name)) {
+				if (declared === null) {
+					declared = {};
+				}
+				declared[name] = rule.value.trim();
+				if (rule.important) {
+					if (importantNames === null) {
+						importantNames = new Set();
+					}
+					importantNames.add(name);
+				}
+			}
+		}
+	}
+
+	if (declared === null) {
+		return null;
+	}
+
+	// Declared values shadow the inherited ones, which are already computed.
+	const scope: { [k: string]: string } = inherited
+		? Object.assign(Object.create(inherited), declared)
+		: declared;
+	const computed: { [k: string]: string } = {};
+	for (const name in declared) {
+		const value = declared[name];
+		if (value.indexOf('var(') !== -1) {
+			computed[name] = CSSVariableFormatter.resolveVariables(value, scope, name);
+			continue;
+		}
+		// An empty value is the guaranteed-invalid value, which makes var() use its fallback.
+		switch (getCSSWideKeyword(value)) {
+			case 'initial':
+				computed[name] = '';
+				break;
+			case 'inherit':
+			case 'unset':
+			case 'revert':
+			case 'revert-layer':
+				// Custom properties are inherited, and no user agent, user or layered style sets them.
+				computed[name] = (inherited && inherited[name]) || '';
+				break;
+			default:
+				computed[name] = value;
+		}
+	}
+	return computed;
+}
+
+/**
+ * Returns the CSS-wide keyword a value consists of, which may be surrounded by comments.
+ *
+ * @param value Value.
+ * @returns Keyword in lower case, or null if the value is not a CSS-wide keyword.
+ */
+function getCSSWideKeyword(value: string): string | null {
+	// Cheap rejection: the shortest keyword is "unset" and a keyword starts with "i", "u", "r" or a comment.
+	const first = value.charCodeAt(0) | 0x20;
+	if (value.length < 5 || (first !== 105 && first !== 117 && first !== 114 && first !== 47)) {
+		return null;
+	}
+	const keyword = (value.indexOf('/*') !== -1 ? value.replace(/\/\*[\s\S]*?\*\//g, ' ') : value)
+		.trim()
+		.toLowerCase();
+	switch (keyword) {
+		case 'initial':
+		case 'inherit':
+		case 'unset':
+		case 'revert':
+		case 'revert-layer':
+			return keyword;
+		default:
+			return null;
+	}
 }
 
 /**
@@ -275,6 +454,49 @@ export default class CSSComputedStyle {
 	}
 
 	/**
+	 * Returns the computed value of a property that the computed property manager of an element has no value for.
+	 *
+	 * A custom property has the value it inherits from the closest ancestor that sets it.
+	 * Other properties have their initial value when it is listed in "CSSComputedStyleInitialValues".
+	 *
+	 * @param element Element.
+	 * @param propertyManager Computed property manager of the element.
+	 * @param name Property name in kebab case.
+	 * @returns Property value.
+	 */
+	public static getUnsetPropertyValue(
+		element: Element,
+		propertyManager: CSSPropertyManager,
+		name: string
+	): string {
+		if (typeof name !== 'string' || !element[PropertySymbol.isConnected]) {
+			return '';
+		}
+
+		if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+			// The computed custom properties of the element, including the inherited ones.
+			return element[PropertySymbol.computedStyleCache]?.cssVariables?.[name] || '';
+		}
+
+		const initialValue = CSSComputedStyleInitialValues[name];
+		const properties = propertyManager.properties;
+
+		// The type check ignores names that the config inherits from Object.prototype (e.g. "constructor").
+		if (typeof initialValue?.value !== 'string' || properties['all']) {
+			return '';
+		}
+
+		// The value of the property is unknown when another property that sets it is declared.
+		for (const dependency of initialValue.dependsOn) {
+			if (properties[dependency]) {
+				return '';
+			}
+		}
+
+		return initialValue.value;
+	}
+
+	/**
 	 * Returns style sheets.
 	 *
 	 * @returns Style sheets.
@@ -380,7 +602,6 @@ export default class CSSComputedStyle {
 				let inheritedShared = false;
 				let cssVariables: { [k: string]: string } | null = null;
 				let varsShared = false;
-				let hasVariables = false;
 				let rootFontSize: string | number = htmlFontSize;
 				let parentFontSize: string | number = 16;
 				const renderMeasurements = !settings?.disableComputedStyleRendering;
@@ -393,7 +614,6 @@ export default class CSSComputedStyle {
 					if (cachedVars) {
 						cssVariables = cachedVars;
 						varsShared = true;
-						hasVariables = true;
 					}
 					if (deepestCachedEntry!.inherited !== undefined) {
 						dstInherited = deepestCachedEntry!.inherited;
@@ -406,7 +626,6 @@ export default class CSSComputedStyle {
 									cssVariables = {};
 								}
 								cssVariables[name] = prop.value;
-								hasVariables = true;
 							}
 							if ((<any>CSSComputedStyleInheritedProperties)[name]) {
 								if (dstInherited === null) {
@@ -450,23 +669,24 @@ export default class CSSComputedStyle {
 					}
 
 					const parsedChunks: IParsedDeclarations[] = [];
+					// Copy-on-write keeps this the parent's inherited properties while the element is processed.
+					const parentInherited = dstInherited;
 
 					const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
-					if (defaultCSS) {
-						if (typeof defaultCSS === 'string') {
-							parsedChunks.push(getParsedDefaultCSS(defaultCSS));
-						} else {
-							let defaultText = '';
-							for (const key in defaultCSS) {
-								if (key === 'default' || !!(<any>el)[key]) {
-									defaultText += defaultCSS[key];
-								}
-							}
-							if (defaultText) {
-								parsedChunks.push(getParsedDefaultCSS(defaultText));
+					// The initial value of "display" is "inline" for elements without a default.
+					if (typeof defaultCSS === 'string' || !defaultCSS) {
+						parsedChunks.push(getParsedDefaultCSS(INITIAL_DISPLAY_CSS + (defaultCSS || '')));
+					} else {
+						let defaultText = INITIAL_DISPLAY_CSS;
+						for (const key in defaultCSS) {
+							if (key === 'default' || !!(<any>el)[key]) {
+								defaultText += defaultCSS[key];
 							}
 						}
+						parsedChunks.push(getParsedDefaultCSS(defaultText));
 					}
+
+					addUserAgentDeclarations(el, parsedChunks, false);
 
 					for (let r = 0, rMax = matchedRules.length; r < rMax; r++) {
 						const m = matchedRules[r];
@@ -494,21 +714,18 @@ export default class CSSComputedStyle {
 						parsedChunks.push(buildParsedDeclarations(elementStyleAttribute));
 					}
 
-					for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
-						if (parsedChunks[c].hasVariables) {
-							if (cssVariables === null) {
-								cssVariables = {};
-								varsShared = false;
-							} else if (varsShared) {
-								cssVariables = Object.assign({}, cssVariables);
-								varsShared = false;
-							}
-							const vars = parsedChunks[c].variables;
-							for (const varName in vars) {
-								cssVariables[varName] = vars[varName];
-								hasVariables = true;
-							}
+					addUserAgentDeclarations(el, parsedChunks, true);
+
+					const declaredVariables = computeDeclaredVariables(parsedChunks, cssVariables);
+					if (declaredVariables !== null) {
+						if (cssVariables === null) {
+							cssVariables = {};
+							varsShared = false;
+						} else if (varsShared) {
+							cssVariables = Object.assign({}, cssVariables);
+							varsShared = false;
 						}
+						Object.assign(cssVariables, declaredVariables);
 					}
 
 					const dstProps = propertyManager.properties;
@@ -542,18 +759,39 @@ export default class CSSComputedStyle {
 							const name = rule.name;
 							const rawVal = rule.value.trim();
 							const important = rule.important;
-							const parsedValue =
-								hasVariables || rawVal.indexOf('var(') !== -1
-									? rawVal.indexOf('var(') !== -1
+							// Custom properties are already computed on this element.
+							let parsedValue =
+								name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45
+									? cssVariables![name]
+									: rawVal.indexOf('var(') !== -1
 										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {})
-										: rawVal
-									: rawVal;
+										: rawVal;
 
-							if (
-								parsedValue &&
-								parsedValue !== 'inherit' &&
-								(!propertyManager.get(name)?.important || important)
-							) {
+							if (parsedValue === 'inherit') {
+								if (propertyManager.get(name)?.important && !important) {
+									continue;
+								}
+								const inheritValue = getInheritValue(parentInherited, name);
+								// "inherit" overrides any earlier declaration, also when the parent has no value to inherit.
+								if (!inheritValue) {
+									propertyManager.remove(name);
+									if (!isLast && dstInherited !== null) {
+										if (inheritedShared) {
+											dstInherited = Object.assign({}, dstInherited);
+											inheritedShared = false;
+										}
+										for (const key in dstInherited) {
+											if (!dstProps[key]) {
+												delete dstInherited[key];
+											}
+										}
+									}
+									continue;
+								}
+								parsedValue = inheritValue;
+							}
+
+							if (parsedValue && (!propertyManager.get(name)?.important || important)) {
 								const affectedKeys = propertyManager.set(name, parsedValue, important);
 
 								if (renderMeasurements && affectedKeys.length > 0) {
@@ -614,6 +852,8 @@ export default class CSSComputedStyle {
 							}
 						}
 					}
+
+					propertyManager.applyOverflowComputedValues();
 
 					const cachedResult = {
 						result: propertyManager,
@@ -855,24 +1095,24 @@ export default class CSSComputedStyle {
 				}
 
 				const parsedChunks: IParsedDeclarations[] = [];
+				let parentInherited: { [k: string]: { value: string; important: boolean } } | null = null;
 
 				// 1. Default element CSS
 				const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
-				if (defaultCSS) {
-					if (typeof defaultCSS === 'string') {
-						parsedChunks.push(getParsedDefaultCSS(defaultCSS));
-					} else {
-						let defaultText = '';
-						for (const key in defaultCSS) {
-							if (key === 'default' || !!(<any>el)[key]) {
-								defaultText += defaultCSS[key];
-							}
-						}
-						if (defaultText) {
-							parsedChunks.push(getParsedDefaultCSS(defaultText));
+				// The initial value of "display" is "inline" for elements without a default.
+				if (typeof defaultCSS === 'string' || !defaultCSS) {
+					parsedChunks.push(getParsedDefaultCSS(INITIAL_DISPLAY_CSS + (defaultCSS || '')));
+				} else {
+					let defaultText = INITIAL_DISPLAY_CSS;
+					for (const key in defaultCSS) {
+						if (key === 'default' || !!(<any>el)[key]) {
+							defaultText += defaultCSS[key];
 						}
 					}
+					parsedChunks.push(getParsedDefaultCSS(defaultText));
 				}
+
+				addUserAgentDeclarations(el, parsedChunks, false);
 
 				// 2. Matched stylesheet rules (already pre-parsed & cached per CSSStyleRule)
 				for (let r = 0, rMax = matchedRules.length; r < rMax; r++) {
@@ -902,15 +1142,19 @@ export default class CSSComputedStyle {
 					parsedChunks.push(buildParsedDeclarations(elementStyleAttribute));
 				}
 
+				addUserAgentDeclarations(el, parsedChunks, true);
+
 				// Pass 1: Collect CSS variables across all chunks (matching original full-text variable scope)
 				for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
-					if (parsedChunks[c].hasVariables) {
-						const vars = parsedChunks[c].variables;
-						for (const varName in vars) {
-							cssVariables[varName] = vars[varName];
-							hasVariables = true;
-						}
+					if (parsedChunks[c].hasInherit && parentInherited === null) {
+						// The parent's inherited properties, before this element's declarations change them.
+						parentInherited = Object.assign({}, dstInherited);
 					}
+				}
+				const declaredVariables = computeDeclaredVariables(parsedChunks, cssVariables);
+				if (declaredVariables !== null) {
+					Object.assign(cssVariables, declaredVariables);
+					hasVariables = true;
 				}
 
 				// Pass 2: Apply CSS declarations
@@ -938,18 +1182,36 @@ export default class CSSComputedStyle {
 						const name = rule.name;
 						const rawVal = rule.value.trim();
 						const important = rule.important;
-						const parsedValue =
-							hasVariables || rawVal.indexOf('var(') !== -1
-								? rawVal.indexOf('var(') !== -1
+						// Custom properties are already computed on this element.
+						let parsedValue =
+							name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45
+								? cssVariables[name]
+								: rawVal.indexOf('var(') !== -1
 									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables)
-									: rawVal
-								: rawVal;
+									: rawVal;
 
-						if (
-							parsedValue &&
-							parsedValue !== 'inherit' &&
-							(!propertyManager.get(name)?.important || important)
-						) {
+						if (parsedValue === 'inherit') {
+							if (propertyManager.get(name)?.important && !important) {
+								continue;
+							}
+							// Without a snapshot ("inherit" came from a variable), fall back to the current inherited properties.
+							const inheritValue = getInheritValue(parentInherited || dstInherited, name);
+							// "inherit" overrides any earlier declaration, also when the parent has no value to inherit.
+							if (!inheritValue) {
+								propertyManager.remove(name);
+								if (!isLast) {
+									for (const key in dstInherited) {
+										if (!dstProps[key]) {
+											delete dstInherited[key];
+										}
+									}
+								}
+								continue;
+							}
+							parsedValue = inheritValue;
+						}
+
+						if (parsedValue && (!propertyManager.get(name)?.important || important)) {
 							const affectedKeys = propertyManager.set(name, parsedValue, important);
 
 							if (renderMeasurements && affectedKeys.length > 0) {
@@ -1005,6 +1267,8 @@ export default class CSSComputedStyle {
 					}
 				}
 
+				propertyManager.applyOverflowComputedValues();
+
 				const cachedResult = {
 					result: propertyManager,
 					cssVariables: hasVariables ? Object.assign({}, cssVariables) : null
@@ -1031,6 +1295,7 @@ export default class CSSComputedStyle {
 			}
 		}
 
+		propertyManager.applyOverflowComputedValues();
 		return propertyManager;
 	}
 
@@ -1111,6 +1376,7 @@ export default class CSSComputedStyle {
 		const byTag: Map<string, IIndexedStyleEntry[]> = new Map();
 		const universal: IIndexedStyleEntry[] = [];
 		const conditionalRules: Array<{ rule: CSSRule; order: number }> = [];
+		let hasSiblingSelectors = false;
 		const window = this.element[PropertySymbol.window];
 		const scope = this.element[PropertySymbol.ownerDocument].documentElement || this.element;
 
@@ -1121,6 +1387,9 @@ export default class CSSComputedStyle {
 				const selectorText = styleRule[PropertySymbol.selectorText];
 				if (!selectorText) {
 					continue;
+				}
+				if (!hasSiblingSelectors && hasSiblingCombinator(selectorText)) {
+					hasSiblingSelectors = true;
 				}
 				const groups = QuerySelector.getSelectorGroups({
 					window,
@@ -1212,7 +1481,8 @@ export default class CSSComputedStyle {
 			byClass,
 			byTag,
 			universal,
-			conditionalRules
+			conditionalRules,
+			hasSiblingSelectors
 		};
 		styleSheet[PropertySymbol.ruleIndex] = index;
 		return index;
@@ -1234,6 +1504,11 @@ export default class CSSComputedStyle {
 		orderOffset: number
 	): number {
 		const index = this.getOrBuildRuleIndex(styleSheet);
+
+		if (index.hasSiblingSelectors) {
+			this.element[PropertySymbol.ownerDocument][PropertySymbol.computedStyleDependsOnSiblings] =
+				true;
+		}
 
 		for (let e = 0, eMax = elements.length; e < eMax; e++) {
 			const item = elements[e];
@@ -1393,6 +1668,11 @@ export default class CSSComputedStyle {
 				const selectorText: string = styleRule[PropertySymbol.selectorText];
 				const ruleOrder = orderBase + ++orderCounter.value * 1e-6;
 				if (selectorText) {
+					if (hasSiblingCombinator(selectorText)) {
+						this.element[PropertySymbol.ownerDocument][
+							PropertySymbol.computedStyleDependsOnSiblings
+						] = true;
+					}
 					for (let e = 0, eMax = options.elements.length; e < eMax; e++) {
 						const element = options.elements[e];
 						const match = QuerySelector.matches(<Element>element.element, selectorText, {

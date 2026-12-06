@@ -1,3 +1,4 @@
+import util from 'node:util';
 import HTMLAreaElement from '../../../src/nodes/html-area-element/HTMLAreaElement.js';
 import Window from '../../../src/window/Window.js';
 import type Document from '../../../src/nodes/document/Document.js';
@@ -47,14 +48,14 @@ describe('HTMLAreaElement', () => {
 			it(`Returns the "${property}" attribute.`, () => {
 				const element = document.createElement('area');
 				element.setAttribute(property, 'test');
-				expect(element[property]).toBe('test');
+				expect((<any>element)[property]).toBe('test');
 			});
 		});
 
 		describe(`set ${property}()`, () => {
 			it(`Sets the attribute "${property}".`, () => {
 				const element = document.createElement('area');
-				element[property] = 'test';
+				(<any>element)[property] = 'test';
 				expect(element.getAttribute(property)).toBe('test');
 			});
 		});
@@ -81,6 +82,13 @@ describe('HTMLAreaElement', () => {
 	});
 
 	describe('get href()', () => {
+		it("Returns an empty string when called on the prototype, as Node's util.inspect() does (#1938).", () => {
+			expect(Reflect.get(window.HTMLAreaElement.prototype, 'href')).toBe('');
+			expect(() =>
+				util.inspect(window.HTMLAreaElement.prototype, { showHidden: true })
+			).not.toThrow();
+		});
+
 		it('Returns the "href" attribute.', () => {
 			const element = document.createElement('area');
 			element.setAttribute('href', 'test');
@@ -514,7 +522,7 @@ describe('HTMLAreaElement', () => {
 			expect(window.location.href).toBe('about:blank');
 		});
 
-		it(`Doesn't navigate, but changes the location of a new window when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false" and "navigation.disableChildPageNavigation" is set to "true".`, () => {
+		it(`Doesn't navigate or change the location of a new window when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false" and "navigation.disableChildPageNavigation" is set to "true".`, () => {
 			const window = new Window({
 				settings: {
 					navigation: {
@@ -536,7 +544,7 @@ describe('HTMLAreaElement', () => {
 			newWindow.document.body.appendChild(element);
 			element.dispatchEvent(new PointerEvent('click'));
 			expect(newWindow.closed).toBe(false);
-			expect(newWindow.location.href).toBe('https://www.example.com/');
+			expect(newWindow.location.href).toBe('about:blank');
 		});
 
 		it('Changes the location when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false".', () => {
@@ -563,7 +571,7 @@ describe('HTMLAreaElement', () => {
 		it('Opens a window when a "click" event is dispatched on an element with target set to "_blank" inside the main frame of a detached browser.', () => {
 			let request: Request | null = null;
 
-			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (): Promise<Response> {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (this: any): Promise<Response> {
 				request = <Request>this.request;
 				return Promise.resolve(<Response>{
 					text: () => Promise.resolve('Test')
@@ -581,7 +589,7 @@ describe('HTMLAreaElement', () => {
 		it('Navigates the browser when a "click" event is dispatched on an element inside a non-main frame of a detached browser.', () => {
 			let request: Request | null = null;
 
-			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (): Promise<Response> {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (this: any): Promise<Response> {
 				request = <Request>this.request;
 				return Promise.resolve(<Response>{
 					text: () => Promise.resolve('Test')
@@ -595,7 +603,7 @@ describe('HTMLAreaElement', () => {
 			newWindow.document.body.appendChild(element);
 			element.dispatchEvent(new PointerEvent('click'));
 			expect((<Request>(<unknown>request)).url).toBe('https://www.example.com/');
-			expect(newWindow.closed).toBe(true);
+			expect(newWindow.closed).toBe(false);
 		});
 	});
 });

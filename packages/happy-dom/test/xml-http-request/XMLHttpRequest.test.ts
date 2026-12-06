@@ -48,6 +48,11 @@ const FORBIDDEN_REQUEST_HEADERS = [
 	'via'
 ];
 
+interface IFetchUploadCallbacks {
+	onRequestProgress: ((transmitted: number) => void) | null;
+	onRequestEnd?: ((transmitted: number) => void) | null;
+}
+
 describe('XMLHttpRequest', () => {
 	let window: Window;
 	let request: XMLHttpRequest;
@@ -61,6 +66,25 @@ describe('XMLHttpRequest', () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+	});
+
+	describe('readyState constants', () => {
+		it('Exposes readyState enums as instance properties.', () => {
+			expect(request.UNSENT).toBe(0);
+			expect(request.OPENED).toBe(1);
+			expect(request.HEADERS_RECEIVED).toBe(2);
+			expect(request.LOADING).toBe(3);
+			expect(request.DONE).toBe(4);
+		});
+
+		it('Instance constants match the static constants.', () => {
+			const XMLHttpRequest = window.XMLHttpRequest;
+			expect(request.UNSENT).toBe(XMLHttpRequest.UNSENT);
+			expect(request.OPENED).toBe(XMLHttpRequest.OPENED);
+			expect(request.HEADERS_RECEIVED).toBe(XMLHttpRequest.HEADERS_RECEIVED);
+			expect(request.LOADING).toBe(XMLHttpRequest.LOADING);
+			expect(request.DONE).toBe(XMLHttpRequest.DONE);
+		});
 	});
 
 	describe('get status()', () => {
@@ -161,6 +185,7 @@ describe('XMLHttpRequest', () => {
 				request.open('GET', REQUEST_URL, true);
 
 				request.addEventListener('load', () => {
+					expect(request.response instanceof ArrayBuffer).toBe(true);
 					expect(responseText).toBe(new TextDecoder().decode(<ArrayBuffer>request.response));
 					resolve(null);
 				});
@@ -495,10 +520,83 @@ describe('XMLHttpRequest', () => {
 		});
 	});
 
+	describe('get timeout()', () => {
+		it('Returns "0" by default.', () => {
+			expect(request.timeout).toBe(0);
+		});
+	});
+
+	describe('set timeout()', () => {
+		it('Sets the timeout.', () => {
+			request.timeout = 100;
+			expect(request.timeout).toBe(100);
+		});
+
+		it(`Throws an exception if the request is synchronous.`, () => {
+			request.open('GET', REQUEST_URL, false);
+			expect(() => (request.timeout = 100)).toThrow(
+				`Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.`
+			);
+		});
+	});
+
 	describe('open()', () => {
 		it('Opens a request.', () => {
 			request.open('GET', REQUEST_URL, true);
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.opened);
+		});
+
+		it('Silently terminates a previously started request.', async () => {
+			let resolveFirstRequest: (response: Response) => void;
+			let resolveSecondRequest: (response: Response) => void;
+			let firstRequestSignal: AbortSignal | null = null;
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function () {
+				return new Promise<Response>((resolve) => {
+					if (this.request.url.endsWith('/first')) {
+						firstRequestSignal = this.request.signal;
+						resolveFirstRequest = resolve;
+					} else {
+						resolveSecondRequest = resolve;
+					}
+				});
+			});
+
+			const events: string[] = [];
+			for (const type of ['abort', 'error', 'load', 'loadend']) {
+				request.addEventListener(type, () => events.push(type));
+			}
+
+			request.open('GET', '/first');
+			request.send();
+			request.open('GET', '/second');
+			request.send();
+
+			expect(firstRequestSignal?.aborted).toBe(true);
+
+			resolveSecondRequest!(<Response>{
+				headers: new Headers(),
+				status: 201,
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue('second response');
+						controller.close();
+					}
+				})
+			});
+
+			await window.happyDOM.waitUntilComplete();
+
+			expect(request.status).toBe(201);
+			expect(request.responseText).toBe('second response');
+			expect(events).toEqual(['load', 'loadend']);
+
+			resolveFirstRequest!(<Response>{ headers: new Headers(), status: 418 });
+			await Promise.resolve();
+
+			expect(request.status).toBe(201);
+			expect(request.responseText).toBe('second response');
+			expect(events).toEqual(['load', 'loadend']);
 		});
 
 		it('Throws an exception for forbidden request methods.', () => {
@@ -513,6 +611,13 @@ describe('XMLHttpRequest', () => {
 			request.responseType = XMLHttpResponseTypeEnum.json;
 			expect(() => request.open('GET', REQUEST_URL, false)).toThrow(
 				`Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a response type.`
+			);
+		});
+
+		it(`Throws an exception if the request is set to be synchronous and timeout is set.`, () => {
+			request.timeout = 100;
+			expect(() => request.open('GET', REQUEST_URL, false)).toThrow(
+				`Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a timeout.`
 			);
 		});
 	});
@@ -697,7 +802,7 @@ describe('XMLHttpRequest', () => {
 
 				request.addEventListener('load', () => {
 					expect(request.getAllResponseHeaders()).toBe(
-						'Content-Length: 4\r\nkey1: value1\r\nkey2: value2'
+						'content-length: 4\r\nkey1: value1\r\nkey2: value2'
 					);
 					resolve(null);
 				});
@@ -716,6 +821,177 @@ describe('XMLHttpRequest', () => {
 			expect(() => request.send()).toThrow(
 				`Failed to execute 'send' on 'XMLHttpRequest': Connection must be opened before send() is called.`
 			);
+		});
+
+		it('Dispatches upload progress events while the request body is transmitted.', async () => {
+			let resolveResponse: (response: Response) => void;
+			let fetchUploadCallbacks: IFetchUploadCallbacks;
+			const events: Array<{
+				type: string;
+				lengthComputable: boolean;
+				loaded: number;
+				total: number;
+			}> = [];
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function () {
+				fetchUploadCallbacks = <IFetchUploadCallbacks>(<unknown>this);
+				return new Promise((resolve) => {
+					resolveResponse = resolve;
+				});
+			});
+
+			for (const type of ['loadstart', 'progress', 'load', 'loadend']) {
+				request.upload.addEventListener(type, (event) => {
+					const progressEvent = <ProgressEvent>event;
+					events.push({
+						type,
+						lengthComputable: progressEvent.lengthComputable,
+						loaded: progressEvent.loaded,
+						total: progressEvent.total
+					});
+				});
+			}
+
+			request.open('POST', REQUEST_URL, true);
+			request.send('test');
+
+			fetchUploadCallbacks!.onRequestProgress!(2);
+			fetchUploadCallbacks!.onRequestEnd?.(4);
+
+			const eventsBeforeResponse = events.slice();
+
+			resolveResponse!(<Response>{ headers: <Headers>new Headers() });
+			await window.happyDOM?.waitUntilComplete();
+
+			const expectedEvents = [
+				{ type: 'loadstart', lengthComputable: true, loaded: 0, total: 4 },
+				{ type: 'progress', lengthComputable: true, loaded: 2, total: 4 },
+				{ type: 'progress', lengthComputable: true, loaded: 4, total: 4 },
+				{ type: 'load', lengthComputable: true, loaded: 4, total: 4 },
+				{ type: 'loadend', lengthComputable: true, loaded: 4, total: 4 }
+			];
+
+			expect(eventsBeforeResponse).toEqual(expectedEvents);
+			expect(events).toEqual(expectedEvents);
+		});
+
+		it('Does not dispatch upload events to listeners added after send().', async () => {
+			let resolveResponse: (response: Response) => void;
+			const events: string[] = [];
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(
+				() =>
+					new Promise((resolve) => {
+						resolveResponse = resolve;
+					})
+			);
+
+			request.open('POST', REQUEST_URL, true);
+			request.send('test');
+
+			for (const type of ['loadstart', 'progress', 'load', 'loadend']) {
+				request.upload.addEventListener(type, () => events.push(type));
+			}
+
+			resolveResponse!(<Response>{ headers: <Headers>new Headers() });
+			await window.happyDOM?.waitUntilComplete();
+
+			expect(events).toEqual([]);
+		});
+
+		it('Does not dispatch upload events when a body is passed to a GET request.', async () => {
+			const events: string[] = [];
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+				expect(this.request.body).toBeNull();
+				return <Response>{ headers: <Headers>new Headers() };
+			});
+
+			request.upload.addEventListener('loadstart', () => events.push('loadstart'));
+			request.upload.addEventListener('progress', () => events.push('progress'));
+			request.upload.addEventListener('load', () => events.push('load'));
+			request.upload.addEventListener('loadend', () => events.push('loadend'));
+
+			request.open('GET', REQUEST_URL, true);
+			request.send('test');
+
+			await window.happyDOM?.waitUntilComplete();
+
+			expect(events).toEqual([]);
+		});
+
+		it('Does not count a removed upload listener when send() captures the listener flag.', async () => {
+			let resolveResponse: (response: Response) => void;
+			const events: string[] = [];
+			const removedListener = (): void => {};
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(
+				() =>
+					new Promise((resolve) => {
+						resolveResponse = resolve;
+					})
+			);
+
+			request.upload.addEventListener('progress', removedListener);
+			request.upload.removeEventListener('progress', removedListener);
+			request.open('POST', REQUEST_URL, true);
+			request.send('test');
+			request.upload.addEventListener('progress', () => events.push('progress'));
+
+			resolveResponse!(<Response>{ headers: <Headers>new Headers() });
+			await window.happyDOM?.waitUntilComplete();
+
+			expect(events).toEqual([]);
+		});
+
+		it('Dispatches error and loadend when a request fails before the upload completes.', async () => {
+			const events: Array<{ type: string; loaded: number; total: number }> = [];
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+				(<IFetchUploadCallbacks>(<unknown>this)).onRequestProgress!(2);
+				throw new Error('Request failed.');
+			});
+
+			for (const type of ['loadstart', 'progress', 'error', 'loadend']) {
+				request.upload.addEventListener(type, (event) => {
+					const progressEvent = <ProgressEvent>event;
+					events.push({ type, loaded: progressEvent.loaded, total: progressEvent.total });
+				});
+			}
+
+			request.open('POST', REQUEST_URL, true);
+			request.send('test');
+
+			await window.happyDOM?.waitUntilComplete();
+
+			expect(events).toEqual([
+				{ type: 'loadstart', loaded: 0, total: 4 },
+				{ type: 'progress', loaded: 2, total: 4 },
+				{ type: 'error', loaded: 0, total: 0 },
+				{ type: 'loadend', loaded: 0, total: 0 }
+			]);
+		});
+
+		it('Aborts the upload when abort() is called from the upload loadstart listener.', async () => {
+			const events: string[] = [];
+			const fetchSpy = vi
+				.spyOn(Fetch.prototype, 'send')
+				.mockResolvedValue(<Response>{ headers: <Headers>new Headers() });
+
+			request.upload.onloadstart = () => {
+				events.push('loadstart');
+				request.abort();
+			};
+			request.upload.onabort = () => events.push('abort');
+			request.upload.onloadend = () => events.push('loadend');
+
+			request.open('POST', REQUEST_URL, true);
+			request.send('test');
+
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			expect(events).toEqual(['loadstart', 'abort', 'loadend']);
+			expect(fetchSpy).not.toHaveBeenCalled();
 		});
 
 		it('Performs a synchronous GET request with the HTTP protocol.', () => {
@@ -1107,6 +1383,62 @@ describe('XMLHttpRequest', () => {
 			});
 		});
 
+		it('Keeps the content length of the body for an asynchronous DELETE request.', async () => {
+			const body = '{"foo": "bar"}';
+			let requestArgs: { method: string; contentLength: number | null; body: string } | null = null;
+
+			await new Promise((resolve) => {
+				vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+					requestArgs = {
+						method: this.request.method,
+						contentLength: this.request[PropertySymbol.contentLength],
+						body: await this.request.text()
+					};
+					return <Response>{
+						headers: <Headers>new Headers(),
+						body: new ReadableStream({
+							start(controller) {
+								controller.close();
+							}
+						})
+					};
+				});
+
+				request.open('DELETE', REQUEST_URL, true);
+
+				request.addEventListener('load', () => resolve(null));
+
+				request.send(body);
+			});
+
+			expect(requestArgs).toEqual({
+				method: 'DELETE',
+				contentLength: body.length,
+				body
+			});
+		});
+
+		it('Keeps the content length of the body for a synchronous DELETE request.', () => {
+			const body = '{"foo": "bar"}';
+			let requestArgs: { method: string; contentLength: number | null } | null = null;
+
+			vi.spyOn(SyncFetch.prototype, 'send').mockImplementation(function () {
+				requestArgs = {
+					method: this.request.method,
+					contentLength: this.request[PropertySymbol.contentLength]
+				};
+				return <ISyncResponse>{ headers: <Headers>new Headers(), body: Buffer.from('') };
+			});
+
+			request.open('DELETE', REQUEST_URL, false);
+			request.send(body);
+
+			expect(requestArgs).toEqual({
+				method: 'DELETE',
+				contentLength: body.length
+			});
+		});
+
 		it('Performs an asynchronous cross-origin POST request with the HTTPS protocol.', async () => {
 			await new Promise((resolve) => {
 				const body = '{"foo": "bar"}';
@@ -1178,6 +1510,7 @@ describe('XMLHttpRequest', () => {
 					expect(postRequestHeaders).toEqual({
 						Accept: '*/*',
 						Connection: 'close',
+						'Content-Length': String(body.length),
 						'Content-Type': 'application/json',
 						'User-Agent': window.navigator.userAgent,
 						'Accept-Encoding': 'gzip, deflate, br',
@@ -1258,7 +1591,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.responseText).toBe(responseText);
 		});
@@ -1315,6 +1648,92 @@ describe('XMLHttpRequest', () => {
 
 			expect(triggeredEvents).toBe(8);
 		});
+
+		it('Terminates the request and dispatches a "timeout" event when the request takes longer than the "timeout" property.', async () => {
+			await new Promise((resolve) => {
+				let isAborted = false;
+
+				vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (): Promise<Response> {
+					return new Promise((resolveResponse, reject) => {
+						const timer = setTimeout(() => {
+							resolveResponse(<Response>{ headers: <Headers>new Headers() });
+						}, 1000);
+						this.request.signal.addEventListener('abort', () => {
+							isAborted = true;
+							clearTimeout(timer);
+							reject(
+								new DOMException('The operation was aborted.', DOMExceptionNameEnum.abortError)
+							);
+						});
+					});
+				});
+
+				let timeoutEvent: ProgressEvent | null = null;
+				let isAbortTriggered = false;
+				let isErrorTriggered = false;
+				let isLoadEndTriggered = false;
+
+				request.open('GET', REQUEST_URL, true);
+				request.timeout = 10;
+				request.ontimeout = (event) => {
+					timeoutEvent = <ProgressEvent>event;
+				};
+				request.addEventListener('abort', () => {
+					isAbortTriggered = true;
+				});
+				request.addEventListener('error', () => {
+					isErrorTriggered = true;
+				});
+				request.addEventListener('loadend', () => {
+					isLoadEndTriggered = true;
+				});
+				request.send();
+
+				setTimeout(() => {
+					expect(isAborted).toBe(true);
+					expect(timeoutEvent!.type).toBe('timeout');
+					expect(isAbortTriggered).toBe(false);
+					expect(isErrorTriggered).toBe(false);
+					expect(isLoadEndTriggered).toBe(true);
+					expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
+					expect(request.status).toBe(0);
+					expect(request.responseText).toBe('');
+
+					resolve(null);
+				}, 100);
+			});
+		});
+
+		it('Does not dispatch a "timeout" event when the request completes within the "timeout" property.', async () => {
+			const responseText = 'responseText';
+
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+				return <Response>{
+					headers: <Headers>new Headers(),
+					body: new ReadableStream({
+						start(controller) {
+							controller.enqueue(responseText);
+							controller.close();
+						}
+					})
+				};
+			});
+
+			let isTimeoutTriggered = false;
+
+			request.open('GET', REQUEST_URL, true);
+			request.timeout = 500;
+			request.addEventListener('timeout', () => {
+				isTimeoutTriggered = true;
+			});
+			request.send();
+
+			await window.happyDOM.waitUntilComplete();
+
+			expect(isTimeoutTriggered).toBe(false);
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
+			expect(request.responseText).toBe(responseText);
+		});
 	});
 
 	describe('abort()', () => {
@@ -1365,6 +1784,82 @@ describe('XMLHttpRequest', () => {
 			});
 		});
 
+		it('Runs the request error steps in the order defined by the spec.', async () => {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (): Promise<Response> {
+				return new Promise((_resolve, reject) => {
+					this.request.signal.addEventListener('abort', () => {
+						reject(new DOMException('The operation was aborted.', DOMExceptionNameEnum.abortError));
+					});
+				});
+			});
+
+			const events: string[] = [];
+
+			request.open('GET', REQUEST_URL, true);
+			request.send();
+
+			for (const type of ['readystatechange', 'abort', 'error', 'loadend']) {
+				request.addEventListener(type, () => events.push(`${type}:${request.readyState}`));
+			}
+
+			request.abort();
+
+			expect(events).toEqual([
+				`readystatechange:${XMLHttpRequestReadyStateEnum.done}`,
+				`abort:${XMLHttpRequestReadyStateEnum.done}`,
+				`loadend:${XMLHttpRequestReadyStateEnum.done}`
+			]);
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
+
+			await window.happyDOM.waitUntilComplete();
+		});
+
+		it('Discards the response when aborted from a "readystatechange" listener after the headers are received.', async () => {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+				return <Response>{
+					headers: <Headers>new Headers({ 'Content-Type': 'text/plain' }),
+					body: new ReadableStream({
+						start(controller) {
+							controller.enqueue('responseText');
+							controller.close();
+						}
+					})
+				};
+			});
+
+			const events: string[] = [];
+
+			request.open('GET', REQUEST_URL, true);
+			request.addEventListener('readystatechange', () => {
+				events.push(`readystatechange:${request.readyState}`);
+				if (request.readyState === XMLHttpRequestReadyStateEnum.headersReceived) {
+					request.abort();
+				}
+			});
+			for (const type of ['abort', 'load', 'progress', 'loadend']) {
+				request.addEventListener(type, () => events.push(type));
+			}
+			request.send();
+
+			await window.happyDOM.waitUntilComplete();
+
+			expect(events).toEqual([
+				`readystatechange:${XMLHttpRequestReadyStateEnum.loading}`,
+				`readystatechange:${XMLHttpRequestReadyStateEnum.headersReceived}`,
+				`readystatechange:${XMLHttpRequestReadyStateEnum.done}`,
+				'abort',
+				'loadend'
+			]);
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
+			expect(request.getAllResponseHeaders()).toBe('');
+			expect(request.responseText).toBe('');
+		});
+
+		it('Does nothing if the request has not been opened.', () => {
+			expect(() => request.abort()).not.toThrow();
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
+		});
+
 		it('Waits for ongoing Happy DOM asynchronous task.', async () => {
 			const responseText = 'responseText';
 
@@ -1384,7 +1879,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
 			expect(request.responseText).toBe(responseText);
@@ -1460,7 +1955,7 @@ describe('XMLHttpRequest', () => {
 
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
 			expect(request.response).toBeInstanceOf(Blob);
@@ -1483,7 +1978,7 @@ describe('XMLHttpRequest', () => {
 			});
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 		});
 
 		it('Throws an exception if called when the ready state is done', async () => {
@@ -1494,7 +1989,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(() => request.overrideMimeType('application/xml')).toThrow(
 				new window.DOMException(

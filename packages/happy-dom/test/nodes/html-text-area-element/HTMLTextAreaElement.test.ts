@@ -59,6 +59,32 @@ describe('HTMLTextAreaElement', () => {
 			element.value = 'TEST_VALUE';
 			expect(element.value).toBe('TEST_VALUE');
 		});
+
+		it('Ignores text nested inside element children, only counting direct text node children.', () => {
+			// Element children can reach a textarea via DOM APIs, bypassing the RCDATA parser.
+			const div = document.createElement('div');
+			div.textContent = 'NESTED_VALUE';
+			element.appendChild(div);
+			expect(element.value).toBe('');
+		});
+
+		it('Includes only direct text node children when mixed with element children.', () => {
+			element.appendChild(document.createTextNode('DIRECT_VALUE'));
+			const span = document.createElement('span');
+			span.textContent = 'NESTED_VALUE';
+			element.appendChild(span);
+			expect(element.value).toBe('DIRECT_VALUE');
+		});
+	});
+
+	describe('get defaultValue()', () => {
+		it('Returns only direct text node children, ignoring text nested in element children.', () => {
+			element.appendChild(document.createTextNode('DIRECT_VALUE'));
+			const span = document.createElement('span');
+			span.textContent = 'NESTED_VALUE';
+			element.appendChild(span);
+			expect(element.defaultValue).toBe('DIRECT_VALUE');
+		});
 	});
 
 	describe('set value()', () => {
@@ -185,7 +211,7 @@ describe('HTMLTextAreaElement', () => {
 		});
 	}
 
-	for (const property of ['name', 'autocomplete', 'cols', 'rows', 'placeholder', 'inputMode']) {
+	for (const property of ['name', 'autocomplete', 'placeholder', 'inputMode']) {
 		describe(`get ${property}()`, () => {
 			it('Returns attribute value.', () => {
 				expect((<any>element)[property]).toBe('');
@@ -198,6 +224,47 @@ describe('HTMLTextAreaElement', () => {
 			it('Sets attribute value.', () => {
 				(<any>element)[property] = 'value';
 				expect(element.getAttribute(property)).toBe('value');
+			});
+		});
+	}
+
+	const positiveIntegerProperties: Array<[string, number]> = [
+		['cols', 20],
+		['rows', 2]
+	];
+	for (const [property, defaultValue] of positiveIntegerProperties) {
+		describe(`get ${property}()`, () => {
+			it('Returns the default value as a number when the attribute is missing.', () => {
+				expect((<any>element)[property]).toBe(defaultValue);
+			});
+
+			it('Returns the attribute value as a number.', () => {
+				element.setAttribute(property, '50');
+				expect((<any>element)[property]).toBe(50);
+				element.setAttribute(property, ' 7abc');
+				expect((<any>element)[property]).toBe(7);
+			});
+
+			it('Returns the default value when the attribute is invalid.', () => {
+				for (const value of ['', 'value', '0', '-5', '2147483648']) {
+					element.setAttribute(property, value);
+					expect((<any>element)[property]).toBe(defaultValue);
+				}
+			});
+		});
+
+		describe(`set ${property}()`, () => {
+			it('Sets attribute value.', () => {
+				(<any>element)[property] = 60;
+				expect(element.getAttribute(property)).toBe('60');
+				expect((<any>element)[property]).toBe(60);
+			});
+
+			it('Sets the default value when the value is 0, negative or too large.', () => {
+				for (const value of [0, -1, 2147483648, NaN]) {
+					(<any>element)[property] = value;
+					expect(element.getAttribute(property)).toBe(String(defaultValue));
+				}
 			});
 		});
 	}

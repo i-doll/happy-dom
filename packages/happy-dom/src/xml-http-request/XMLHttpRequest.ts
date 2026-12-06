@@ -34,12 +34,19 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	// Injected by WindowContextClassExtender
 	protected declare [PropertySymbol.window]: BrowserWindow;
 
-	// Constants
+	// Static constants
 	public static UNSENT = XMLHttpRequestReadyStateEnum.unsent;
 	public static OPENED = XMLHttpRequestReadyStateEnum.opened;
 	public static HEADERS_RECEIVED = XMLHttpRequestReadyStateEnum.headersReceived;
 	public static LOADING = XMLHttpRequestReadyStateEnum.loading;
 	public static DONE = XMLHttpRequestReadyStateEnum.done;
+
+	// Instance-level constants (mirrors of the static ones, per the XMLHttpRequest spec)
+	public readonly UNSENT = XMLHttpRequestReadyStateEnum.unsent;
+	public readonly OPENED = XMLHttpRequestReadyStateEnum.opened;
+	public readonly HEADERS_RECEIVED = XMLHttpRequestReadyStateEnum.headersReceived;
+	public readonly LOADING = XMLHttpRequestReadyStateEnum.loading;
+	public readonly DONE = XMLHttpRequestReadyStateEnum.done;
 
 	// Public properties
 	public upload: XMLHttpRequestUpload = new this[PropertySymbol.window].XMLHttpRequestUpload();
@@ -49,6 +56,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	#async = true;
 	#abortController: AbortController | null = null;
 	#aborted = false;
+	#timeout = 0;
+	#timedOut = false;
+	#timeoutTimer: NodeJS.Timeout | null = null;
 	#request: Request | null = null;
 	#response: Response | ISyncResponse | null = null;
 	#responseType: XMLHttpResponseTypeEnum | '' = '';
@@ -56,6 +66,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	#accumulatedData: Buffer = Buffer.from([]);
 	#readyState: XMLHttpRequestReadyStateEnum = XMLHttpRequestReadyStateEnum.unsent;
 	#overriddenMimeType: string | null = null;
+	#uploadComplete = true;
+	#uploadListener = false;
+	#uploadTransmitted = 0;
 
 	/**
 	 * Constructor.
@@ -203,6 +216,32 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	}
 
 	/**
+	 * Returns the number of milliseconds a request can take before automatically being terminated. A value of 0 means there is no timeout.
+	 *
+	 * @returns Timeout in milliseconds.
+	 */
+	public get timeout(): number {
+		return this.#timeout;
+	}
+
+	/**
+	 * Sets the number of milliseconds a request can take before automatically being terminated. A value of 0 means there is no timeout.
+	 *
+	 * @param value Timeout in milliseconds.
+	 * @throws {DOMException} If the request is synchronous.
+	 */
+	public set timeout(value: number) {
+		if (!this.#async) {
+			throw new this[PropertySymbol.window].DOMException(
+				`Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.`,
+				DOMExceptionNameEnum.invalidAccessError
+			);
+		}
+		// Converts the value according to Web IDL "unsigned long" conversion rules (e.g. NaN becomes 0).
+		this.#timeout = Number(value) >>> 0;
+	}
+
+	/**
 	 * Opens the connection.
 	 *
 	 * @param method Connection method (eg GET, POST).
@@ -221,17 +260,32 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			);
 		}
 
+		if (!async && this.#timeout !== 0) {
+			throw new window.DOMException(
+				`Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a timeout.`,
+				DOMExceptionNameEnum.invalidAccessError
+			);
+		}
+
 		const headers = new this[PropertySymbol.window].Headers();
 		if (user) {
 			const authBuffer = Buffer.from(`${user}:${password || ''}`);
 			headers.set('Authorization', 'Basic ' + authBuffer.toString('base64'));
 		}
 
+		// Replace the controller before aborting the previous request so that it is terminated silently.
+		const previousAbortController = this.#abortController;
+
 		this.#async = async;
 		this.#aborted = false;
+		this.#timedOut = false;
+		this.#clearTimeoutTimer();
 		this.#response = null;
 		this.#responseBody = null;
 		this.#accumulatedData = Buffer.from([]);
+		this.#uploadComplete = true;
+		this.#uploadListener = false;
+		this.#uploadTransmitted = 0;
 		this.#abortController = new window.AbortController();
 		this.#request = new window.Request(url, {
 			method,
@@ -241,6 +295,8 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		});
 
 		this.#readyState = XMLHttpRequestReadyStateEnum.opened;
+
+		previousAbortController?.abort();
 	}
 
 	/**
@@ -315,6 +371,10 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			);
 		}
 
+		if (this.#request!.method === 'GET' || this.#request!.method === 'HEAD') {
+			body = undefined;
+		}
+
 		// When body is a Document, serialize it to a string.
 		if (
 			typeof body === 'object' &&
@@ -337,11 +397,11 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	 * Aborts a request.
 	 */
 	public abort(): void {
-		if (this.#aborted) {
+		if (this.#aborted || !this.#abortController) {
 			return;
 		}
 		this.#aborted = true;
-		this.#abortController!.abort();
+		this.#abortController.abort();
 	}
 
 	/**
@@ -378,78 +438,178 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			return;
 		}
 
+		const abortController = this.#abortController!;
+		const isCurrent = (): boolean => this.#abortController === abortController;
+		let request = this.#request!;
+
+		if (body !== undefined && body !== null) {
+			request = new window.Request(request.url, {
+				method: request.method,
+				headers: request.headers,
+				signal: abortController.signal,
+				credentials: request.credentials,
+				body
+			});
+			this.#request = request;
+		}
+
+		const requestBodyLength = request[PropertySymbol.contentLength] ?? 0;
+
+		// The upload listener flag is captured here, as listeners registered after send() must not be notified.
+		this.#uploadComplete = request[PropertySymbol.body] === null;
+		this.#uploadListener = this.#hasUploadListeners();
+
 		const asyncTaskManager = browserFrame[PropertySymbol.asyncTaskManager];
-		const taskID = asyncTaskManager.startTask(() => this.abort());
+		const taskID = asyncTaskManager.startTask(() => abortController.abort());
+
+		abortController.signal.addEventListener('abort', () => {
+			if (!isCurrent()) {
+				// Terminated by open() - stay silent, but still release the async task.
+				asyncTaskManager.endTask(taskID);
+				return;
+			}
+
+			this.#clearTimeoutTimer();
+
+			if (this.#timedOut) {
+				this.#readyState = XMLHttpRequestReadyStateEnum.done;
+				this.#dispatchRequestError(new ProgressEvent('timeout'));
+				asyncTaskManager.endTask(taskID);
+				return;
+			}
+
+			this.#aborted = true;
+			this.#readyState = XMLHttpRequestReadyStateEnum.done;
+			this.#dispatchRequestError(new ProgressEvent('abort'));
+			this.#readyState = XMLHttpRequestReadyStateEnum.unsent;
+			asyncTaskManager.endTask(taskID);
+		});
+
+		if (this.#timeout !== 0) {
+			this.#timeoutTimer = window.setTimeout(() => {
+				this.#timedOut = true;
+				abortController.abort();
+			}, this.#timeout);
+		}
 
 		this.#readyState = XMLHttpRequestReadyStateEnum.loading;
 
 		this.#dispatchEvent(new Event('readystatechange'));
-		this.#dispatchEvent(new Event('loadstart'));
+		this.#dispatchEvent(new ProgressEvent('loadstart'));
 
-		if (body) {
-			this.#request = new window.Request(this.#request!.url, {
-				method: this.#request!.method,
-				headers: this.#request!.headers,
-				signal: this.#abortController!.signal,
-				credentials: this.#request!.credentials,
-				body
-			});
+		if (!isCurrent() || this.#aborted) {
+			return;
 		}
 
-		this.#abortController!.signal.addEventListener('abort', () => {
-			this.#aborted = true;
-			this.#readyState = XMLHttpRequestReadyStateEnum.unsent;
-			this.#dispatchEvent(new Event('abort'));
-			this.#dispatchEvent(new Event('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
-			asyncTaskManager.endTask(taskID);
-		});
+		const reportsUploadProgress = !this.#uploadComplete && this.#uploadListener;
+
+		if (reportsUploadProgress) {
+			this.#dispatchEvent(
+				new ProgressEvent('loadstart', {
+					lengthComputable: requestBodyLength !== 0,
+					loaded: 0,
+					total: requestBodyLength
+				}),
+				this.upload
+			);
+
+			if (!isCurrent() || this.#aborted) {
+				return;
+			}
+		}
 
 		const onError = (error: Error): void => {
+			if (!isCurrent()) {
+				// Already handled and the async task already released by the abort listener above.
+				return;
+			}
+			this.#clearTimeoutTimer();
+			// The "timeout" event has already been dispatched by the abort signal listener when the request has timed out.
+			if (this.#timedOut) {
+				return;
+			}
 			if (error instanceof DOMException && error.name === DOMExceptionNameEnum.abortError) {
 				if (this.#aborted) {
 					return;
 				}
+				this.#readyState = XMLHttpRequestReadyStateEnum.done;
+				this.#dispatchRequestError(new ProgressEvent('abort'));
 				this.#readyState = XMLHttpRequestReadyStateEnum.unsent;
-				this.#dispatchEvent(new Event('abort'));
 			} else {
 				this.#readyState = XMLHttpRequestReadyStateEnum.done;
-				this.#dispatchEvent(new ErrorEvent('error', { error, message: error.message }));
+				this.#dispatchRequestError(new ErrorEvent('error', { error, message: error.message }));
 			}
-			this.#dispatchEvent(new Event('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
 			asyncTaskManager.endTask(taskID);
 		};
 
 		const fetch = new Fetch({
 			browserFrame: browserFrame,
 			window: window,
-			url: this.#request!.url,
-			init: this.#request!
+			url: request,
+			onRequestProgress: reportsUploadProgress
+				? (transmitted: number) => {
+						if (!isCurrent() || this.#uploadComplete) {
+							return;
+						}
+						this.#uploadTransmitted = transmitted;
+						this.#dispatchEvent(
+							new ProgressEvent('progress', {
+								lengthComputable: requestBodyLength !== 0,
+								loaded: transmitted,
+								total: requestBodyLength
+							}),
+							this.upload
+						);
+					}
+				: undefined,
+			onRequestEnd: reportsUploadProgress
+				? (transmitted: number) => {
+						if (isCurrent()) {
+							this.#dispatchUploadComplete(requestBodyLength, transmitted);
+						}
+					}
+				: undefined
 		});
 
+		let response: Response;
 		try {
-			this.#response = await fetch.send();
+			response = await fetch.send();
 		} catch (error) {
 			onError(<Error>error);
 			return;
 		}
 
+		if (!isCurrent() || this.#aborted) {
+			return;
+		}
+
+		this.#response = response;
 		this.#readyState = XMLHttpRequestReadyStateEnum.headersReceived;
 
 		this.#dispatchEvent(new Event('readystatechange'));
 
-		const contentLength = this.#response.headers.get('Content-Length');
+		// A "readystatechange" listener may have called open() or abort() synchronously, discarding the response.
+		if (!isCurrent() || this.#response === null) {
+			return;
+		}
+
+		const contentLength = response.headers.get('Content-Length');
 		const contentLengthNumber =
 			contentLength !== null && !isNaN(Number(contentLength)) ? Number(contentLength) : null;
 		let loaded = 0;
+		let accumulatedData = Buffer.from([]);
 
-		if (this.#response.body) {
+		if (response.body) {
 			let eventError: Error;
 			try {
-				for await (const chunk of this.#response.body) {
+				for await (const chunk of response.body) {
+					// A "progress" listener may have called open() or abort() synchronously.
+					if (!isCurrent() || this.#response === null) {
+						return;
+					}
 					const chunkBuffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-					this.#accumulatedData = Buffer.concat([this.#accumulatedData, chunkBuffer]);
+					accumulatedData = Buffer.concat([accumulatedData, chunkBuffer]);
+					this.#accumulatedData = accumulatedData;
 					loaded += chunk.length;
 					// We need to re-throw the error as we don't want it to be caught by the try/catch.
 					try {
@@ -474,23 +634,36 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			}
 		}
 
+		// A "progress" listener may have called open() or abort() synchronously during the last iteration.
+		if (!isCurrent() || this.#response === null) {
+			return;
+		}
+
 		this.#responseBody = XMLHttpRequestResponseDataParser.parse({
 			window: window,
 			responseType: this.#responseType,
-			data: this.#accumulatedData,
+			data: accumulatedData,
 			contentType:
 				this.#overriddenMimeType ||
-				this.#response.headers.get('Content-Type') ||
-				this.#request!.headers.get('Content-Type')
+				response.headers.get('Content-Type') ||
+				request.headers.get('Content-Type')
 		});
 		this.#readyState = XMLHttpRequestReadyStateEnum.done;
 		this.#accumulatedData = Buffer.from([]);
 
+		this.#clearTimeoutTimer();
+
 		asyncTaskManager.endTask(taskID);
 
+		const eventInit = {
+			lengthComputable: contentLengthNumber !== null,
+			loaded,
+			total: contentLengthNumber ?? 0
+		};
+
 		this.#dispatchEvent(new Event('readystatechange'));
-		this.#dispatchEvent(new Event('load'));
-		this.#dispatchEvent(new Event('loadend'));
+		this.#dispatchEvent(new ProgressEvent('load', eventInit));
+		this.#dispatchEvent(new ProgressEvent('loadend', eventInit));
 	}
 
 	/**
@@ -521,19 +694,16 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const fetch = new SyncFetch({
 			browserFrame,
 			window: window,
-			url: this.#request!.url,
-			init: this.#request!
+			url: this.#request!
 		});
 
 		try {
 			this.#response = fetch.send();
 		} catch (error) {
 			this.#readyState = XMLHttpRequestReadyStateEnum.done;
-			this.#dispatchEvent(
+			this.#dispatchRequestError(
 				new ErrorEvent('error', { error: <Error>error, message: (<Error>error).message })
 			);
-			this.#dispatchEvent(new Event('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
 			return;
 		}
 
@@ -551,9 +721,111 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 
 		this.#readyState = XMLHttpRequestReadyStateEnum.done;
 
+		const contentLength = this.#response.headers.get('Content-Length');
+		const contentLengthNumber =
+			contentLength !== null && !isNaN(Number(contentLength)) ? Number(contentLength) : null;
+		const eventInit = {
+			lengthComputable: contentLengthNumber !== null,
+			loaded: this.#response.body?.length ?? 0,
+			total: contentLengthNumber ?? 0
+		};
+
 		this.#dispatchEvent(new Event('readystatechange'));
-		this.#dispatchEvent(new Event('load'));
-		this.#dispatchEvent(new Event('loadend'));
+		this.#dispatchEvent(new ProgressEvent('load', eventInit));
+		this.#dispatchEvent(new ProgressEvent('loadend', eventInit));
+	}
+
+	/**
+	 * Clears the timer used for detecting when the request has timed out.
+	 */
+	#clearTimeoutTimer(): void {
+		if (this.#timeoutTimer !== null) {
+			this[PropertySymbol.window].clearTimeout(this.#timeoutTimer);
+			this.#timeoutTimer = null;
+		}
+	}
+
+	/**
+	 * Runs the request error steps: discards the response, then dispatches
+	 * "readystatechange" followed by the given event and finally "loadend".
+	 *
+	 * @see https://xhr.spec.whatwg.org/#request-error-steps
+	 * @param event Event to dispatch, e.g. an "abort" event or an "error" ErrorEvent.
+	 */
+	#dispatchRequestError(event: Event): void {
+		this.#response = null;
+		this.#responseBody = null;
+		this.#accumulatedData = Buffer.from([]);
+
+		this.#dispatchEvent(new Event('readystatechange'));
+
+		if (!this.#uploadComplete) {
+			this.#uploadComplete = true;
+			if (this.#uploadListener) {
+				this.#dispatchEvent(new ProgressEvent(event.type), this.upload);
+				this.#dispatchEvent(new ProgressEvent('loadend'), this.upload);
+			}
+		}
+
+		this.#dispatchEvent(event);
+		this.#dispatchEvent(new ProgressEvent('loadend'));
+	}
+
+	/**
+	 * Returns "true" if the upload object had any event listener registered when send() was called.
+	 *
+	 * @returns "true" if the upload object has listeners.
+	 */
+	#hasUploadListeners(): boolean {
+		for (const listener of this.upload[PropertySymbol.propertyEventListeners].values()) {
+			if (listener) {
+				return true;
+			}
+		}
+		const listeners = this.upload[PropertySymbol.listenersMap];
+		if (listeners) {
+			for (const list of listeners.bubbling.values()) {
+				if (list.length > 0) {
+					return true;
+				}
+			}
+			for (const list of listeners.capturing.values()) {
+				if (list.length > 0) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Dispatches the events indicating that the request body has been fully transmitted.
+	 *
+	 * @param requestBodyLength Length of the request body.
+	 * @param transmitted Number of transmitted bytes.
+	 */
+	#dispatchUploadComplete(requestBodyLength: number, transmitted: number): void {
+		if (this.#uploadComplete) {
+			return;
+		}
+
+		this.#uploadComplete = true;
+
+		if (!this.#uploadListener) {
+			return;
+		}
+
+		this.#uploadTransmitted = transmitted;
+
+		const eventInit = {
+			lengthComputable: requestBodyLength !== 0,
+			loaded: this.#uploadTransmitted,
+			total: requestBodyLength
+		};
+
+		this.#dispatchEvent(new ProgressEvent('progress', eventInit), this.upload);
+		this.#dispatchEvent(new ProgressEvent('load', eventInit), this.upload);
+		this.#dispatchEvent(new ProgressEvent('loadend', eventInit), this.upload);
 	}
 
 	/**
@@ -562,8 +834,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	 * This is necessary to prevent errors from setting XMLHttpRequest in an invalid state.
 	 *
 	 * @param event Event.
+	 * @param [target] Target to dispatch the event at. Defaults to the XMLHttpRequest object.
 	 */
-	#dispatchEvent(event: Event): void {
+	#dispatchEvent(event: Event, target: XMLHttpRequestEventTarget = this): void {
 		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
 		if (!browserFrame?.page?.context?.browser?.settings?.errorCapture) {
 			return;
@@ -571,7 +844,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const settings = browserFrame.page.context.browser.settings;
 		const errorCapture = settings.errorCapture;
 		settings.errorCapture = BrowserErrorCaptureEnum.tryAndCatch;
-		this.dispatchEvent(event);
+		target.dispatchEvent(event);
 		settings.errorCapture = errorCapture;
 	}
 }

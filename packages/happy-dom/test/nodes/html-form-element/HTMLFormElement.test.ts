@@ -17,10 +17,10 @@ import type HTMLElement from '../../../src/nodes/html-element/HTMLElement.js';
 import type HTMLIFrameElement from '../../../src/nodes/html-iframe-element/HTMLIFrameElement.js';
 import type BrowserWindow from '../../../src/window/BrowserWindow.js';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import type THTMLFormControlElement from '../../../src/nodes/html-form-element/THTMLFormControlElement.js';
 import type HTMLOutputElement from '../../../src/nodes/html-output-element/HTMLOutputElement.js';
-import * as PropertySymbol from '../../../src/PropertySymbol.js';
+import BrowserFrameFactory from '../../../src/browser/utilities/BrowserFrameFactory.js';
 import type EventTarget from '../../../src/event/EventTarget.js';
+import type { THTMLFormControlElement } from '../../../src/nodes/html-form-element/THTMLFormControlElement.js';
 
 describe('HTMLFormElement', () => {
 	let window: Window;
@@ -540,6 +540,49 @@ describe('HTMLFormElement', () => {
 			expect(element.length).toBe(0);
 			expect(elements.length).toBe(0);
 		});
+
+		it('Includes a form-associated custom element among the descendants, exactly once.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends (<typeof HTMLElement>window.HTMLElement) {
+				public static formAssociated = true;
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element-3', FormAssociatedElement);
+
+			element.innerHTML = `
+                <div>
+                    <input type="text" name="text1" value="value1">
+                    <form-associated-element-3 id="custom1"></form-associated-element-3>
+                </div>
+            `;
+
+			const custom = <HTMLElement>element.querySelector('#custom1');
+
+			expect(element.length).toBe(2);
+			expect(Array.from(<any>element.elements)).toEqual([element[0], custom]);
+		});
+
+		it('Includes a form-associated custom element referenced by "form" attribute.', () => {
+			/* eslint-disable jsdoc/require-jsdoc */
+			class FormAssociatedElement extends (<typeof HTMLElement>window.HTMLElement) {
+				public static formAssociated = true;
+			}
+			/* eslint-enable jsdoc/require-jsdoc */
+
+			window.customElements.define('form-associated-element-4', FormAssociatedElement);
+
+			const div = document.createElement('div');
+			div.innerHTML = `<form-associated-element-4 form="testForm" id="custom2"></form-associated-element-4>`;
+			element.id = 'testForm';
+			document.body.appendChild(element);
+			document.body.appendChild(div);
+
+			const custom = <HTMLElement>document.getElementById('custom2');
+
+			expect(element.length).toBe(1);
+			expect(Array.from(<any>element.elements)).toEqual([custom]);
+		});
 	});
 
 	describe('get previousSibling()', () => {
@@ -890,6 +933,37 @@ describe('HTMLFormElement', () => {
 			);
 		});
 
+		it(`Doesn't evaluate a "javascript:" action in a cross-origin parent when target is "_parent".`, async () => {
+			const browser = new Browser({
+				settings: {
+					enableJavaScriptEvaluation: true,
+					suppressInsecureJavaScriptEnvironmentWarning: true
+				}
+			});
+			const page = browser.newPage();
+			page.mainFrame.url = 'https://parent.example/';
+			const frame = BrowserFrameFactory.createChildFrame(page.mainFrame);
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(() =>
+				Promise.resolve(
+					new page.mainFrame.window.Response(
+						'<form action="javascript:document.body.textContent = \'Hijacked\'" target="_parent"></form>'
+					)
+				)
+			);
+			await frame.goto('https://child.example/');
+			const errorSpy = vi.spyOn(page.console, 'error').mockImplementation(() => {});
+
+			(<HTMLFormElement>frame.document.querySelector('form')).submit();
+			await browser.waitUntilComplete();
+
+			expect(page.mainFrame.document.body.textContent).toBe('');
+			expect(String(errorSpy.mock.calls[0][0])).toContain(
+				'The frame attempting navigation must be same-origin with the target if navigating to a javascript: url'
+			);
+
+			await browser.close();
+		});
+
 		it(`Supports "_blank" as target.`, async () => {
 			let request: Request | null = null;
 
@@ -1034,6 +1108,66 @@ describe('HTMLFormElement', () => {
 	});
 
 	describe('requestSubmit()', () => {
+		it('Submits a decimal number after its value attribute is synchronized with an edit.', () => {
+			// Arrange
+			const input = document.createElement('input');
+			input.type = 'number';
+			input.defaultValue = '1';
+			input.name = 'quantity';
+			element.appendChild(input);
+			document.body.appendChild(element);
+			const submitListener = vi.fn((event: Event) => event.preventDefault());
+			element.addEventListener('submit', submitListener);
+
+			// Act
+			input.value = '1.01';
+			input.defaultValue = input.value;
+			element.requestSubmit();
+
+			// Assert
+			expect(submitListener).toHaveBeenCalledTimes(1);
+			expect(new window.FormData(element).get('quantity')).toBe('1.01');
+		});
+
+		it.each(['omitted', 'undefined', 'null', 'button', 'input'])(
+			'Exposes a FormData-compatible submitter when the argument is %s.',
+			(scenario) => {
+				element.innerHTML =
+					'<input name="value" value="example"><button name="intent" value="button">Send</button><input type="submit" name="intent" value="input">';
+				document.body.appendChild(element);
+				const submitter =
+					scenario === 'button'
+						? <HTMLButtonElement>element.querySelector('button')
+						: scenario === 'input'
+							? <HTMLInputElement>element.querySelector('input[type="submit"]')
+							: null;
+				let submitEvent: SubmitEvent | null = null;
+				element.addEventListener('submit', (event) => {
+					event.preventDefault();
+					submitEvent = <SubmitEvent>event;
+				});
+
+				if (scenario === 'omitted') {
+					element.requestSubmit();
+				} else {
+					element.requestSubmit(scenario === 'undefined' ? undefined : submitter);
+				}
+
+				expect(submitEvent).toBeInstanceOf(SubmitEvent);
+				expect((<SubmitEvent>(<unknown>submitEvent)).submitter).toBe(submitter);
+				expect([
+					...new window.FormData(element, (<SubmitEvent>(<unknown>submitEvent)).submitter)
+				]).toEqual(
+					submitter
+						? [
+								['value', 'example'],
+								['intent', scenario]
+							]
+						: [['value', 'example']]
+				);
+			}
+		);
+
 		it('Validates form and triggers a "submit" event when valid.', () => {
 			element.innerHTML = `
                 <div>
@@ -1062,7 +1196,7 @@ describe('HTMLFormElement', () => {
 
 			expect(submitEvent).toBeInstanceOf(SubmitEvent);
 			expect((<SubmitEvent>(<unknown>submitEvent)).type).toBe('submit');
-			expect((<SubmitEvent>(<unknown>submitEvent)).submitter === element).toBe(true);
+			expect((<SubmitEvent>(<unknown>submitEvent)).submitter).toBe(null);
 
 			submitEvent = null;
 
@@ -1306,6 +1440,185 @@ describe('HTMLFormElement', () => {
 
 			expect((<HTMLOutputElement>root.children[9]).value).toBe('Default value');
 			expect((<HTMLOutputElement>root.children[9]).textContent).toBe('Default value');
+		});
+
+		it('Deselects all options in a multiple select with no "selected" option on reset.', () => {
+			element.innerHTML = `
+                <select multiple>
+                    <option value="value1"></option>
+                    <option value="value2"></option>
+                    <option value="value3"></option>
+                </select>
+            `;
+
+			const select = <HTMLSelectElement>element.children[0];
+
+			select.options[0].selected = true;
+			select.options[2].selected = true;
+
+			element.reset();
+
+			expect(select.options[0].selected).toBe(false);
+			expect(select.options[1].selected).toBe(false);
+			expect(select.options[2].selected).toBe(false);
+		});
+
+		it('Keeps all options with a "selected" attribute selected in a multiple select on reset.', () => {
+			element.innerHTML = `
+                <select multiple>
+                    <option value="value1" selected></option>
+                    <option value="value2"></option>
+                    <option value="value3" selected></option>
+                </select>
+            `;
+
+			const select = <HTMLSelectElement>element.children[0];
+
+			select.options[0].selected = false;
+			select.options[1].selected = true;
+			select.options[2].selected = false;
+
+			element.reset();
+
+			expect(select.options[0].selected).toBe(true);
+			expect(select.options[1].selected).toBe(false);
+			expect(select.options[2].selected).toBe(true);
+		});
+
+		it('Selects only the last option with a "selected" attribute in a non-multiple select on reset.', () => {
+			element.innerHTML = `
+                <select>
+                    <option value="value1" selected></option>
+                    <option value="value2"></option>
+                    <option value="value3" selected></option>
+                </select>
+            `;
+
+			const select = <HTMLSelectElement>element.children[0];
+
+			select.value = 'value2';
+
+			element.reset();
+
+			expect(select.options[0].selected).toBe(false);
+			expect(select.options[1].selected).toBe(false);
+			expect(select.options[2].selected).toBe(true);
+		});
+
+		it('Does not force-select an option in a non-multiple select with a display size above 1 on reset.', () => {
+			element.innerHTML = `
+                <select size="2">
+                    <option value="value1"></option>
+                    <option value="value2"></option>
+                </select>
+            `;
+
+			const select = <HTMLSelectElement>element.children[0];
+
+			select.options[1].selected = true;
+
+			element.reset();
+
+			expect(select.options[0].selected).toBe(false);
+			expect(select.options[1].selected).toBe(false);
+		});
+
+		it('Clears each option\'s dirtiness on reset so the "selected" attribute governs again.', () => {
+			element.innerHTML = `
+                <select>
+                    <option value="value1"></option>
+                    <option value="value2"></option>
+                </select>
+            `;
+
+			const select = <HTMLSelectElement>element.children[0];
+
+			select.options[1].selected = true;
+
+			element.reset();
+
+			select.options[1].setAttribute('selected', '');
+
+			expect(select.options[0].selected).toBe(false);
+			expect(select.options[1].selected).toBe(true);
+		});
+
+		it('Restores a radio button unchecked by mutual exclusion from its "checked" content attribute.', () => {
+			element.innerHTML =
+				'<input type="radio" name="x" checked id="a"><input type="radio" name="x" id="b">';
+			document.body.appendChild(element);
+
+			const a = <HTMLInputElement>element.querySelector('#a');
+			const b = <HTMLInputElement>element.querySelector('#b');
+
+			b.checked = true;
+
+			expect(a.checked).toBe(false);
+			expect(b.checked).toBe(true);
+
+			element.reset();
+
+			expect(a.checked).toBe(true);
+			expect(b.checked).toBe(false);
+		});
+
+		it('Dispatches the "reset" event before resetting the form controls.', () => {
+			element.innerHTML = '<input type="text" value="Default value">';
+			document.body.appendChild(element);
+
+			const input = <HTMLInputElement>element.children[0];
+			let valueInListener: string | null = null;
+
+			input.value = 'New value';
+
+			element.addEventListener('reset', () => (valueInListener = input.value));
+
+			element.reset();
+
+			expect(valueInListener).toBe('New value');
+			expect(input.value).toBe('Default value');
+		});
+
+		it('Does not reset the form controls if the "reset" event is cancelled.', () => {
+			element.innerHTML = '<input type="text" value="Default value">';
+			document.body.appendChild(element);
+
+			const input = <HTMLInputElement>element.children[0];
+
+			input.value = 'New value';
+
+			element.addEventListener('reset', (event: Event) => event.preventDefault());
+
+			element.reset();
+
+			expect(input.value).toBe('New value');
+		});
+
+		it('Ignores calls to reset() from a "reset" event listener.', () => {
+			element.innerHTML = '<input type="text" value="Default value">';
+			document.body.appendChild(element);
+
+			const input = <HTMLInputElement>element.children[0];
+			let resetEventCount = 0;
+
+			input.value = 'New value';
+
+			element.addEventListener('reset', () => {
+				resetEventCount++;
+				element.reset();
+			});
+
+			element.reset();
+
+			expect(resetEventCount).toBe(1);
+			expect(input.value).toBe('Default value');
+
+			input.value = 'New value';
+
+			element.reset();
+
+			expect(resetEventCount).toBe(2);
+			expect(input.value).toBe('Default value');
 		});
 	});
 

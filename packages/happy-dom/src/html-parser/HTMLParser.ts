@@ -4,6 +4,7 @@ import NamespaceURI from '../config/NamespaceURI.js';
 import type HTMLScriptElement from '../nodes/html-script-element/HTMLScriptElement.js';
 import type Element from '../nodes/element/Element.js';
 import type HTMLLinkElement from '../nodes/html-link-element/HTMLLinkElement.js';
+import type HTMLTemplateElement from '../nodes/html-template-element/HTMLTemplateElement.js';
 import type Node from '../nodes/node/Node.js';
 import type DocumentFragment from '../nodes/document-fragment/DocumentFragment.js';
 import HTMLElementConfig from '../config/HTMLElementConfig.js';
@@ -293,7 +294,10 @@ export default class HTMLParser {
 		while (pos < len) {
 			if (this.readState === MarkupReadStateEnum.rawTextElement) {
 				const rawStart = pos;
-				const currentTagName = (<Element>this.currentNode)[PropertySymbol.tagName]!;
+				// Foreign (e.g. SVG) elements keep their tag name case, so compare upper-cased.
+				const currentTagName = StringUtility.asciiUpperCase(
+					(<Element>this.currentNode)[PropertySymbol.tagName] ?? ''
+				);
 				let closed = false;
 
 				while (pos < len) {
@@ -461,8 +465,8 @@ export default class HTMLParser {
 				continue;
 			}
 
-			if (!isTagNameEnd(c1)) {
-				// Start tag: <tagName ...>
+			if ((c1 >= 97 && c1 <= 122) || (c1 >= 65 && c1 <= 90)) {
+				// Start tag: <tagName ...> (a tag name must start with an ASCII letter)
 				if (lt > textStart) {
 					this.parsePlainText(html.slice(textStart, lt));
 				}
@@ -519,7 +523,7 @@ export default class HTMLParser {
 				continue;
 			}
 
-			// '<' followed by whitespace / '>' / etc.: plain text
+			// '<' followed by a non-letter (e.g. whitespace, '>' or a digit): plain text
 			pos = lt + 1;
 		}
 
@@ -793,13 +797,13 @@ export default class HTMLParser {
 						body[PropertySymbol.appendChild](textNode, true);
 					}
 				} else {
-					this.currentNode![PropertySymbol.appendChild](textNode, true);
+					this.getInsertionParent()[PropertySymbol.appendChild](textNode, true);
 				}
 			}
 		} else {
 			const decoded = text.indexOf('&') !== -1 ? XMLEncodeUtility.decodeHTMLEntities(text) : text;
 			const textNode = this.rootDocument!.createTextNode(decoded);
-			this.fastAppendText(this.currentNode!, textNode);
+			this.fastAppendText(this.getInsertionParent(), textNode);
 		}
 	}
 
@@ -1033,7 +1037,7 @@ export default class HTMLParser {
 
 					const permittedParent = this.rootDocument!.createElement(config.addPermittedParent);
 
-					this.fastAppendElement(this.currentNode!, permittedParent);
+					this.fastAppendElement(this.getInsertionParent(), permittedParent);
 					this.nodeStack.push(permittedParent);
 					this.tagNameStack.push(permittedParent[PropertySymbol.tagName]);
 					this.currentNode = permittedParent;
@@ -1043,15 +1047,23 @@ export default class HTMLParser {
 			}
 		}
 
+		// Elements in the SVG namespace can be self-closed (e.g. "/>"), which closes them immediately
+		// below without reaching parseRawTextElementContent(). "/>" is ignored in the HTML namespace.
+		const isSelfClosedForeignElement =
+			isSelfClosed && nextElement[PropertySymbol.namespaceURI] === NamespaceURI.svg;
+
 		// Appends the new element to its parent
 		if (this.documentStructure) {
 			const { documentElement, head, body } = this.documentStructure.nodes;
 			const level = this.documentStructure.level;
 
 			// Raw text elements (e.g. <script>) should be appended after the raw text has been added as content to the element.
+			// Self-closed foreign raw text elements (e.g. "<style/>" in SVG) never get raw text content, so they are appended here.
 			// <html>, <head> and <body> are special elements with context constraints. They are already available in the document.
 			if (
-				(!config || config.contentModel !== HTMLElementConfigContentModelEnum.rawText) &&
+				(!config ||
+					config.contentModel !== HTMLElementConfigContentModelEnum.rawText ||
+					isSelfClosedForeignElement) &&
 				nextElement !== documentElement &&
 				nextElement !== head &&
 				nextElement !== body
@@ -1068,11 +1080,11 @@ export default class HTMLParser {
 					}
 					this.fastAppendElement(body, nextElement);
 				} else {
-					this.fastAppendElement(this.currentNode!, nextElement);
+					this.fastAppendElement(this.getInsertionParent(), nextElement);
 				}
 			}
 		} else {
-			this.fastAppendElement(this.currentNode!, nextElement);
+			this.fastAppendElement(this.getInsertionParent(), nextElement);
 		}
 
 		// Sets the new element as the current node.
@@ -1090,11 +1102,9 @@ export default class HTMLParser {
 			}
 
 			// Check if the tag is a void element and should be closed immediately.
-			// Elements in the SVG namespace can be self-closed (e.g. "/>").
-			// "/>" will be ignored in the HTML namespace.
 			if (
 				config?.contentModel === HTMLElementConfigContentModelEnum.noDescendants ||
-				(isSelfClosed && nextElement[PropertySymbol.namespaceURI] === NamespaceURI.svg)
+				isSelfClosedForeignElement
 			) {
 				this.nodeStack.pop();
 				this.tagNameStack.pop();
@@ -1170,9 +1180,9 @@ export default class HTMLParser {
 				beforeNode = body;
 			}
 
-			this.currentNode![PropertySymbol.insertBefore](commentNode, beforeNode, true);
+			this.getInsertionParent()[PropertySymbol.insertBefore](commentNode, beforeNode, true);
 		} else {
-			this.currentNode![PropertySymbol.appendChild](commentNode, true);
+			this.getInsertionParent()[PropertySymbol.appendChild](commentNode, true);
 		}
 
 		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
@@ -1235,7 +1245,14 @@ export default class HTMLParser {
 	private parseRawTextElementContent(tagName: string, text: string): void {
 		const upperTagName = StringUtility.asciiUpperCase(tagName);
 
-		if (upperTagName !== (<Element>this.currentNode)[PropertySymbol.tagName]) {
+		// SVG (and other foreign-content) elements preserve their original tag name case (e.g.
+		// "style"), unlike HTML elements whose tagName is always upper-cased. Comparing both sides
+		// upper-cased keeps foreign raw text elements matching their own closing tag, instead of
+		// never matching and silently absorbing the rest of the document.
+		if (
+			upperTagName !==
+			StringUtility.asciiUpperCase((<Element>this.currentNode)[PropertySymbol.tagName] ?? '')
+		) {
 			return;
 		}
 
@@ -1272,10 +1289,10 @@ export default class HTMLParser {
 			) {
 				body[PropertySymbol.appendChild](rawTextElement!, true);
 			} else {
-				this.currentNode[PropertySymbol.appendChild](rawTextElement!, true);
+				this.getInsertionParent()[PropertySymbol.appendChild](rawTextElement!, true);
 			}
 		} else {
-			this.currentNode[PropertySymbol.appendChild](rawTextElement!, true);
+			this.getInsertionParent()[PropertySymbol.appendChild](rawTextElement!, true);
 		}
 	}
 
@@ -1365,5 +1382,16 @@ export default class HTMLParser {
 			publicId,
 			systemId
 		};
+	}
+
+	/**
+	 * Returns the node that parsed children should be inserted into.
+	 *
+	 * Children of <template> are inserted into its content fragment.
+	 *
+	 * @returns Node.
+	 */
+	private getInsertionParent(): Node {
+		return (<HTMLTemplateElement>this.currentNode)[PropertySymbol.content] ?? this.currentNode!;
 	}
 }

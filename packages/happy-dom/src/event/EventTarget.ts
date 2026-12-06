@@ -1,5 +1,6 @@
 import * as PropertySymbol from '../PropertySymbol.js';
 import Event from './Event.js';
+import MouseEvent from './events/MouseEvent.js';
 import type IEventListenerOptions from './IEventListenerOptions.js';
 import EventPhaseEnum from './EventPhaseEnum.js';
 import WindowBrowserContext from '../window/WindowBrowserContext.js';
@@ -270,6 +271,28 @@ function callDispatchEventListeners(target: EventTarget, event: Event): void {
 }
 
 /**
+ * Returns the activation target of a "click" event.
+ *
+ * The target itself, or the nearest ancestor with activation behavior if the event bubbles.
+ *
+ * @see https://dom.spec.whatwg.org/#concept-event-dispatch
+ * @param event Event.
+ * @returns Activation target.
+ */
+function getActivationTarget(event: Event): EventTarget | null {
+	const composedPath = event.composedPath();
+	const length = event[PropertySymbol.bubbles] ? composedPath.length : 1;
+
+	for (let i = 0; i < length; i++) {
+		if (composedPath[i][PropertySymbol.activationBehavior]) {
+			return composedPath[i];
+		}
+	}
+
+	return null;
+}
+
+/**
  * Goes through dispatch event phases (module-level to avoid V8 #private brand checks).
  * @param self
  * @param event
@@ -294,6 +317,8 @@ function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 			composedPath = [];
 		}
 		fillComposedPath(event, composedPath);
+		// Event.composedPath() returns this snapshot during the dispatch.
+		event[PropertySymbol.composedPath] = composedPath;
 	}
 
 	try {
@@ -387,6 +412,9 @@ function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 		event[PropertySymbol.eventPhase] = EventPhaseEnum.none;
 		event[PropertySymbol.currentTarget] = null;
 	} finally {
+		if (composedPath) {
+			event[PropertySymbol.composedPath] = null;
+		}
 		if (usingPool) {
 			DISPATCH_PATH_POOL.length = 0;
 			dispatchPathInUse = false;
@@ -401,6 +429,13 @@ export default class EventTarget {
 	// Used by HTMLElement to upgrade an existing element in-place when a custom element is defined.
 	public declare static [PropertySymbol.customElementUpgradeTarget]: EventTarget | null;
 	public static isUpgrading = false;
+
+	/**
+	 * Activation behavior. Implemented by elements such as <button>, and run after a "click" event has been dispatched to the element or one of its descendants.
+	 *
+	 * @param event Event.
+	 */
+	public [PropertySymbol.activationBehavior]?(event: Event): void;
 
 	// Injected by WindowContextClassExtender
 	protected declare [PropertySymbol.window]: BrowserWindow;
@@ -581,9 +616,31 @@ export default class EventTarget {
 			event[PropertySymbol.dispatching] = true;
 			event[PropertySymbol.target] = (<any>this)[PropertySymbol.proxy] || this;
 
-			goThroughDispatchEventPhases(this, event);
+			// The activation target is selected before listeners run, so they can not change it by moving the target.
+			const activationTarget =
+				event[PropertySymbol.type] === 'click' && event instanceof MouseEvent
+					? getActivationTarget(event)
+					: null;
+
+			const window = this[PropertySymbol.window];
+			const previousEvent = window ? window.event : undefined;
+			if (window) {
+				window.event = event;
+			}
+			try {
+				goThroughDispatchEventPhases(this, event);
+			} finally {
+				if (window) {
+					window.event = previousEvent;
+				}
+			}
 
 			event[PropertySymbol.dispatching] = false;
+
+			// Stopping propagation does not cancel the activation behavior, only preventDefault() does.
+			if (activationTarget && !event[PropertySymbol.defaultPrevented]) {
+				activationTarget[PropertySymbol.activationBehavior]!(event);
+			}
 
 			return !(event[PropertySymbol.cancelable] && event[PropertySymbol.defaultPrevented]);
 		}

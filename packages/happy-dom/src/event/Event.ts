@@ -37,6 +37,9 @@ export default class Event {
 	public [PropertySymbol.currentTarget]: EventTarget | null = null;
 	public declare [PropertySymbol.isInPassiveEventListener]: boolean;
 
+	// Snapshot of the propagation path, set by EventTarget while the event is dispatched, as the path must not change when listeners move nodes.
+	public declare [PropertySymbol.composedPath]: EventTarget[] | null | undefined;
+
 	/**
 	 * Constructor.
 	 *
@@ -151,9 +154,18 @@ export default class Event {
 	/**
 	 * Returns composed path.
 	 *
+	 * During dispatch, the path is the one from when the dispatch began, even if listeners move nodes.
+	 *
+	 * @see https://dom.spec.whatwg.org/#dom-event-composedpath
 	 * @returns Composed path.
 	 */
 	public composedPath(): EventTarget[] {
+		const dispatchPath = this[PropertySymbol.composedPath];
+		if (dispatchPath) {
+			// A copy, as the dispatch path array is reused by EventTarget.
+			return dispatchPath.slice();
+		}
+
 		if (!this[PropertySymbol.target]) {
 			return [];
 		}

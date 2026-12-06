@@ -243,6 +243,7 @@ export default class AsyncTaskManager {
 			if (!this.runningTaskCount && !this.runningTimers.length && !this.runningImmediates.length) {
 				if (this.#debugTimeout) {
 					TIMER.clearTimeout(this.#debugTimeout);
+					this.#debugTimeout = null;
 				}
 				const resolvers = this.waitUntilCompleteResolvers;
 				this.waitUntilCompleteResolvers = [];
@@ -260,6 +261,9 @@ export default class AsyncTaskManager {
 	 * Applies debugging.
 	 */
 	private applyDebugging(): void {
+		if (!this.waitUntilCompleteResolvers.length) {
+			return;
+		}
 		const debug = this.#browserFrame.page.context.browser.settings.debug;
 		if (!debug?.traceWaitUntilComplete || debug.traceWaitUntilComplete < 1) {
 			return;
@@ -342,10 +346,12 @@ export default class AsyncTaskManager {
 			}
 		}
 
-		// We need to wait for microtasks to complete before resolving.
-		return new Promise((resolve, reject) => {
-			this.waitUntilCompleteResolvers.push({ resolve, reject });
-			this.resolveWhenComplete();
-		});
+		// Callers of waitUntilComplete() are still resolved when the manager is idle.
+		this.resolveWhenComplete();
+
+		// Resolves in the check phase, after pending microtasks (including chained ones) have run.
+		// The returned promise does not wait for tasks and timers that are started after this point (e.g. a timer that is started by the handler of a request that was just aborted),
+		// as that would make it wait for as long as the new timer runs.
+		return new Promise((resolve) => TIMER.setImmediate(resolve));
 	}
 }

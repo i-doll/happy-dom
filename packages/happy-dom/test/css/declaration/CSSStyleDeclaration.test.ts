@@ -84,6 +84,41 @@ describe('CSSStyleDeclaration', () => {
 		});
 	});
 
+	describe('[Symbol.iterator]()', () => {
+		it('Returns an iterator for property names.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			element.setAttribute('style', 'color: red; font-size: 12px');
+
+			expect([...declaration]).toEqual(['color', 'font-size']);
+		});
+
+		it('Returns an empty iterator when no styles are set.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			expect([...declaration]).toEqual([]);
+		});
+
+		it('Iterates expanded shorthand properties.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			element.setAttribute('style', 'margin: 10px');
+
+			const keys = [...declaration];
+
+			expect(keys).toContain('margin-top');
+			expect(keys).toContain('margin-right');
+			expect(keys).toContain('margin-bottom');
+			expect(keys).toContain('margin-left');
+		});
+	});
+
 	describe('get border()', () => {
 		it('Returns style property.', () => {
 			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
@@ -444,8 +479,8 @@ describe('CSSStyleDeclaration', () => {
 
 			element.setAttribute('style', 'border-color: #000 #ffffff rgba(135,200,150,0.5) blue');
 
-			expect(declaration.borderTopColor).toBe('#000');
-			expect(declaration.borderRightColor).toBe('#ffffff');
+			expect(declaration.borderTopColor).toBe('rgb(0, 0, 0)');
+			expect(declaration.borderRightColor).toBe('rgb(255, 255, 255)');
 			expect(declaration.borderBottomColor).toBe('rgba(135, 200, 150, 0.5)');
 			expect(declaration.borderLeftColor).toBe('blue');
 
@@ -1133,7 +1168,7 @@ describe('CSSStyleDeclaration', () => {
 
 			element.setAttribute('style', 'outline: thick double #32a1ce');
 
-			expect(declaration.outlineColor).toBe('#32a1ce');
+			expect(declaration.outlineColor).toBe('rgb(50, 161, 206)');
 			expect(declaration.outlineWidth).toBe('thick');
 			expect(declaration.outlineStyle).toBe('double');
 		});
@@ -1155,7 +1190,7 @@ describe('CSSStyleDeclaration', () => {
 
 			element.setAttribute('style', 'outline-color: #32a1ce');
 
-			expect(declaration.outlineColor).toBe('#32a1ce');
+			expect(declaration.outlineColor).toBe('rgb(50, 161, 206)');
 		});
 	});
 
@@ -2162,6 +2197,23 @@ describe('CSSStyleDeclaration', () => {
 
 			expect(declaration.backgroundColor).toBe('rgba(0, 55, 1, 0.5)');
 		});
+
+		it('Keeps var() when the custom property name contains escapes or non-ASCII characters.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			for (const value of [
+				'var(--a-b)',
+				'var(--colors-\\@scope\\/b\\/static-black)',
+				'var(--colors-\\@scope\\/b\\/static-black, red)',
+				'var(--색상)'
+			]) {
+				element.setAttribute('style', `background-color: ${value}`);
+
+				expect(declaration.backgroundColor).toBe(value);
+			}
+		});
 	});
 
 	describe('get backgroundRepeat()', () => {
@@ -2760,6 +2812,25 @@ describe('CSSStyleDeclaration', () => {
 
 			element.setAttribute('style', 'font-family: Fira "Sans, sans-serif');
 			expect(declaration.fontFamily).toBe('');
+
+			// Quoted family names: preserve apostrophe, escape embedded quotes, keep commas inside the name.
+			// https://github.com/capricorn86/happy-dom/issues/2565
+			element.style.fontFamily = `"Font's Name", serif`;
+			expect(element.style.fontFamily).toBe(`"Font's Name", serif`);
+
+			element.style.fontFamily = `'Font"s Name', serif`;
+			expect(element.style.fontFamily).toBe(`"Font\\"s Name", serif`);
+
+			element.style.fontFamily = `"Acme, Inc", serif`;
+			expect(element.style.fontFamily).toBe(`"Acme, Inc", serif`);
+
+			// Quoted single identifiers are serialized without quotes, unless they are keywords (as in Chrome).
+			element.style.fontFamily = `"Tahoma", 'serif', "sans-serif"`;
+			expect(element.style.fontFamily).toBe(`Tahoma, "serif", "sans-serif"`);
+
+			element.setAttribute('style', `font-family: "Font's Name", serif`);
+			element.style.setProperty('color', 'red');
+			expect(element.getAttribute('style')).toBe(`font-family: "Font's Name", serif; color: red;`);
 		});
 	});
 
@@ -2769,15 +2840,15 @@ describe('CSSStyleDeclaration', () => {
 				element
 			});
 
-			for (const property of [
-				'inherit',
-				'var(--test-variable)',
-				'red',
-				'rgb(255, 0, 0)',
-				'#ff0000'
+			for (const [property, expected] of [
+				['inherit', 'inherit'],
+				['var(--test-variable)', 'var(--test-variable)'],
+				['red', 'red'],
+				['rgb(255, 0, 0)', 'rgb(255, 0, 0)'],
+				['#ff0000', 'rgb(255, 0, 0)']
 			]) {
 				element.setAttribute('style', `color: ${property}`);
-				expect(declaration.color).toBe(property);
+				expect(declaration.color).toBe(expected);
 			}
 		});
 	});
@@ -2788,15 +2859,15 @@ describe('CSSStyleDeclaration', () => {
 				element
 			});
 
-			for (const property of [
-				'inherit',
-				'var(--test-variable)',
-				'red',
-				'rgb(255, 0, 0)',
-				'#ff0000'
+			for (const [property, expected] of [
+				['inherit', 'inherit'],
+				['var(--test-variable)', 'var(--test-variable)'],
+				['red', 'red'],
+				['rgb(255, 0, 0)', 'rgb(255, 0, 0)'],
+				['#ff0000', 'rgb(255, 0, 0)']
 			]) {
 				element.setAttribute('style', `flood-color: ${property}`);
-				expect(declaration.floodColor).toBe(property);
+				expect(declaration.floodColor).toBe(expected);
 			}
 		});
 	});
@@ -2890,6 +2961,25 @@ describe('CSSStyleDeclaration', () => {
 		});
 	});
 
+	describe('get WebkitTextFillColor()', () => {
+		it('Returns style property.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			element.setAttribute('style', '-webkit-text-fill-color: rgb(9, 9, 9)');
+
+			expect(declaration.WebkitTextFillColor).toBe('rgb(9, 9, 9)');
+			expect(declaration.getPropertyValue('-webkit-text-fill-color')).toBe('rgb(9, 9, 9)');
+
+			document.body.appendChild(element);
+
+			expect(window.getComputedStyle(element).getPropertyValue('-webkit-text-fill-color')).toBe(
+				'rgb(9, 9, 9)'
+			);
+		});
+	});
+
 	describe('get length()', () => {
 		it('Returns length when of styles on element.', () => {
 			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
@@ -2938,6 +3028,45 @@ describe('CSSStyleDeclaration', () => {
 			expect(declaration.cssText).toBe(
 				'border: 2px solid green; border-radius: 2px; font-size: 12px;'
 			);
+		});
+
+		it('Serializes border side shorthands, outline and flex as shorthands.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			element.setAttribute('style', 'border-top: 1px solid red');
+			expect(declaration.cssText).toBe('border-top: 1px solid red;');
+
+			element.setAttribute('style', 'border-right: 1px solid red');
+			expect(declaration.cssText).toBe('border-right: 1px solid red;');
+
+			element.setAttribute('style', 'border-bottom: 1px solid red');
+			expect(declaration.cssText).toBe('border-bottom: 1px solid red;');
+
+			element.setAttribute('style', 'border-left: 1px solid red');
+			expect(declaration.cssText).toBe('border-left: 1px solid red;');
+
+			element.setAttribute('style', 'outline: 1px solid red');
+			expect(declaration.cssText).toBe('outline: red solid 1px;');
+
+			element.setAttribute('style', 'flex: 1 1 0px');
+			expect(declaration.cssText).toBe('flex: 1 1 0px;');
+
+			element.setAttribute('style', 'border-bottom: 1px solid red; border-bottom-color: blue');
+			expect(declaration.cssText).toBe('border-bottom: 1px solid blue;');
+
+			element.setAttribute('style', 'border-top: 1px solid red; border-bottom: 2px solid blue');
+			expect(declaration.cssText).toBe('border-top: 1px solid red; border-bottom: 2px solid blue;');
+
+			element.setAttribute('style', 'border-bottom-width: 2px');
+			expect(declaration.cssText).toBe('border-bottom-width: 2px;');
+
+			element.setAttribute('style', 'flex-grow: 2');
+			expect(declaration.cssText).toBe('flex-grow: 2;');
+
+			element.setAttribute('style', 'border: 1px solid red');
+			expect(declaration.cssText).toBe('border: 1px solid red;');
 		});
 	});
 
@@ -3042,6 +3171,19 @@ describe('CSSStyleDeclaration', () => {
 	});
 
 	describe('setProperty()', () => {
+		it('Treats a null value as an empty string and a null priority as no priority.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			declaration.setProperty('color', 'red', null);
+			expect(element.getAttribute('style')).toBe('color: red;');
+
+			declaration.setProperty('color', null);
+			expect(declaration.getPropertyValue('color')).toBe('');
+			expect(element.getAttribute('style')).toBe(null);
+		});
+
 		it('Sets a CSS property when using element.', () => {
 			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
 				element
@@ -3229,6 +3371,44 @@ describe('CSSStyleDeclaration', () => {
 			declaration.removeProperty('border-radius');
 
 			expect(element.getAttribute('style')).toBe(null);
+		});
+	});
+
+	describe('Expando properties', () => {
+		it('Keeps a property that is not a CSS property as a plain property on the object.', () => {
+			element.style['--custom'] = '10px';
+			(<any>element.style).foo = 'bar';
+
+			expect(element.style['--custom']).toBe('10px');
+			expect((<any>element.style).foo).toBe('bar');
+			expect(element.style.getPropertyValue('--custom')).toBe('');
+			expect(element.getAttribute('style')).toBe(null);
+		});
+
+		it('Supports Object.defineProperty() for a property that is not a CSS property.', () => {
+			const computedStyle = window.getComputedStyle(element);
+
+			Object.defineProperty(element.style, 'foo', { value: 'bar', configurable: true });
+			Object.defineProperty(computedStyle, 'foo', { value: 'baz', configurable: true });
+
+			expect((<any>element.style).foo).toBe('bar');
+			expect((<any>computedStyle).foo).toBe('baz');
+		});
+
+		it('Ignores a numeric index set on the object.', () => {
+			element.style.color = 'red';
+			(<any>element.style)[0] = 'width';
+
+			expect(element.style[0]).toBe('color');
+			expect(element.style.length).toBe(1);
+		});
+
+		it('Still throws when defining a CSS property on a computed style.', () => {
+			const computedStyle = window.getComputedStyle(element);
+
+			expect(() => Object.defineProperty(computedStyle, 'lineHeight', { value: '18px' })).toThrow(
+				TypeError
+			);
 		});
 	});
 

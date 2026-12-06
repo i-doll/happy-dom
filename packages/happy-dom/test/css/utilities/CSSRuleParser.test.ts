@@ -17,11 +17,13 @@ describe('CSSRuleParser', () => {
 	});
 
 	describe('parseFromString()', () => {
-		it('Parses CSS into an Array of CSSRule.', () => {
+		it('Parses CSS into a CSSRuleList.', () => {
 			const cssStyleSheet = new window.CSSStyleSheet();
 			const cssRules = new CSSRuleParser(cssStyleSheet).parseFromString(CSSRuleParserMock);
 
 			expect(cssRules.length).toBe(11);
+			expect(cssRules.item(0)).not.toBeNull();
+			expect(cssRules.item(11)).toBeNull();
 
 			// CSSStyleRule
 			expect((<CSSStyleRule>cssRules[0]).parentRule).toBe(null);
@@ -31,10 +33,12 @@ describe('CSSRuleParser', () => {
 				':host { display: flex; overflow: hidden; width: 100%; }'
 			);
 			expect((<CSSStyleRule>cssRules[0]).style.parentRule).toBe(cssRules[0]);
-			expect((<CSSStyleRule>cssRules[0]).style.length).toBe(3);
+			// The "overflow" shorthand expands to its longhands, as in browsers.
+			expect((<CSSStyleRule>cssRules[0]).style.length).toBe(4);
 			expect((<CSSStyleRule>cssRules[0]).style[0]).toBe('display');
-			expect((<CSSStyleRule>cssRules[0]).style[1]).toBe('overflow');
-			expect((<CSSStyleRule>cssRules[0]).style[2]).toBe('width');
+			expect((<CSSStyleRule>cssRules[0]).style[1]).toBe('overflow-x');
+			expect((<CSSStyleRule>cssRules[0]).style[2]).toBe('overflow-y');
+			expect((<CSSStyleRule>cssRules[0]).style[3]).toBe('width');
 			expect((<CSSStyleRule>cssRules[0]).style.display).toBe('flex');
 			expect((<CSSStyleRule>cssRules[0]).style.overflow).toBe('hidden');
 			expect((<CSSStyleRule>cssRules[0]).style.width).toBe('100%');
@@ -49,14 +53,15 @@ describe('CSSRuleParser', () => {
 			expect((<CSSStyleRule>cssRules[1]).cssText).toBe(
 				'.container { flex-grow: 1; display: flex; flex-direction: column; overflow: hidden; --css-variable: 1px; background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), url("test.jpg"); }'
 			);
-			expect((<CSSStyleRule>cssRules[1]).style.length).toBe(6);
+			expect((<CSSStyleRule>cssRules[1]).style.length).toBe(7);
 			expect((<CSSStyleRule>cssRules[1]).style.parentRule).toBe(cssRules[1]);
 			expect((<CSSStyleRule>cssRules[1]).style[0]).toBe('flex-grow');
 			expect((<CSSStyleRule>cssRules[1]).style[1]).toBe('display');
 			expect((<CSSStyleRule>cssRules[1]).style[2]).toBe('flex-direction');
-			expect((<CSSStyleRule>cssRules[1]).style[3]).toBe('overflow');
-			expect((<CSSStyleRule>cssRules[1]).style[4]).toBe('--css-variable');
-			expect((<CSSStyleRule>cssRules[1]).style[5]).toBe('background-image');
+			expect((<CSSStyleRule>cssRules[1]).style[3]).toBe('overflow-x');
+			expect((<CSSStyleRule>cssRules[1]).style[4]).toBe('overflow-y');
+			expect((<CSSStyleRule>cssRules[1]).style[5]).toBe('--css-variable');
+			expect((<CSSStyleRule>cssRules[1]).style[6]).toBe('background-image');
 			expect((<CSSStyleRule>cssRules[1]).style.flexGrow).toBe('1');
 			expect((<CSSStyleRule>cssRules[1]).style.display).toBe('flex');
 			expect((<CSSStyleRule>cssRules[1]).style.flexDirection).toBe('column');
@@ -552,6 +557,30 @@ describe('CSSRuleParser', () => {
 
 			expect(cssRules.length).toBe(1);
 			expect((<CSSKeyframesRule>cssRules[0]).cssText).toBe('@keyframes keyframes1 { \n}');
+		});
+
+		it('Keeps rules where a line break or tab is used as whitespace inside the arguments of a pseudo selector.', () => {
+			const selectors = [
+				'.a:not(.b,\n.c) .d',
+				'.a:not(\r\n.b,\r\n.c\r\n) .d',
+				'.a:is(\t.b,\t.c\t) .d',
+				'.a:where(\n.b\n) .d',
+				'.a:has(>\n.d)',
+				'.a:nth-child(\n2n\n+\n1\n)',
+				'.a:nth-child(2n\n+ 1\nof\n.b)',
+				'.a:nth-child(\t2n\t+\t1\t)'
+			];
+
+			for (const selector of selectors) {
+				const cssStyleSheet = new window.CSSStyleSheet();
+				const cssRules = new CSSRuleParser(cssStyleSheet).parseFromString(
+					`${selector} {\n  display: none;\n}`
+				);
+
+				expect(cssRules.length).toBe(1);
+				expect((<CSSStyleRule>cssRules[0]).selectorText).toBe(selector);
+				expect((<CSSStyleRule>cssRules[0]).style.display).toBe('none');
+			}
 		});
 	});
 });

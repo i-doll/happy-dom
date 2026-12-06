@@ -1,3 +1,4 @@
+import util from 'node:util';
 import Window from '../../../src/window/Window.js';
 import type Document from '../../../src/nodes/document/Document.js';
 import type HTMLAnchorElement from '../../../src/nodes/html-anchor-element/HTMLAnchorElement.js';
@@ -54,6 +55,13 @@ describe('HTMLAnchorElement', () => {
 	}
 
 	describe('get href()', () => {
+		it("Returns an empty string when called on the prototype, as Node's util.inspect() does (#1938).", () => {
+			expect(Reflect.get(window.HTMLAnchorElement.prototype, 'href')).toBe('');
+			expect(() =>
+				util.inspect(window.HTMLAnchorElement.prototype, { showHidden: true })
+			).not.toThrow();
+		});
+
 		it('Returns the "href" attribute.', () => {
 			const element = document.createElement('a');
 			element.setAttribute('href', 'test');
@@ -576,7 +584,7 @@ describe('HTMLAnchorElement', () => {
 			expect(window.location.href).toBe('about:blank');
 		});
 
-		it(`Doesn't navigate, but changes the location of a new window when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false" and "navigation.disableChildPageNavigation" is set to "true".`, () => {
+		it(`Doesn't navigate or change the location of a new window when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false" and "navigation.disableChildPageNavigation" is set to "true".`, () => {
 			const window = new Window({
 				settings: {
 					navigation: {
@@ -598,7 +606,7 @@ describe('HTMLAnchorElement', () => {
 			newWindow.document.body.appendChild(element);
 			element.dispatchEvent(new PointerEvent('click'));
 			expect(newWindow.closed).toBe(false);
-			expect(newWindow.location.href).toBe('https://www.example.com/');
+			expect(newWindow.location.href).toBe('about:blank');
 		});
 
 		it('Changes the location when a "click" event is dispatched inside the main frame of a detached browser when the Happy DOM setting "navigation.disableFallbackToSetURL" is set to "false".', () => {
@@ -657,7 +665,7 @@ describe('HTMLAnchorElement', () => {
 			newWindow.document.body.appendChild(element);
 			element.dispatchEvent(new PointerEvent('click'));
 			expect((<Request>(<unknown>request)).url).toBe('https://www.example.com/');
-			expect(newWindow.closed).toBe(true);
+			expect(newWindow.closed).toBe(false);
 		});
 	});
 });
