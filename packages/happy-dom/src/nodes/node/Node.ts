@@ -28,6 +28,7 @@ import NodeFactory from '../NodeFactory.js';
 import type SVGStyleElement from '../svg-style-element/SVGStyleElement.js';
 
 const EMPTY_ARRAY: any[] = <any[]>(<unknown>Object.freeze([]));
+let nextSubtreeVersion = 1;
 
 /**
  * Fast recursive subtree connection for standard disconnected-to-connected transitions
@@ -322,16 +323,24 @@ export default class Node extends EventTarget {
 		elementById: Map<string, ICachedElementByIdResult>;
 		computedStyle: ICachedComputedStyleResult | null;
 	} {
-		return (this[PropertySymbol.cacheData] ??= {
-			querySelector: new Map(),
-			querySelectorAll: new Map(),
-			matches: new Map(),
-			elementsByTagName: new Map(),
-			elementsByTagNameNS: new Map(),
-			elementByTagName: new Map(),
-			elementById: new Map(),
-			computedStyle: null
-		});
+		let cache = this[PropertySymbol.cacheData];
+		if (cache === null) {
+			cache = {
+				querySelector: new Map(),
+				querySelectorAll: new Map(),
+				matches: new Map(),
+				elementsByTagName: new Map(),
+				elementsByTagNameNS: new Map(),
+				elementByTagName: new Map(),
+				elementById: new Map(),
+				computedStyle: null
+			};
+			this[PropertySymbol.cacheData] = cache;
+			if (this[PropertySymbol.subtreeVersion] === 0) {
+				this[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
+			}
+		}
+		return cache;
 	}
 
 	/**
@@ -1285,27 +1294,28 @@ export default class Node extends EventTarget {
 		const cache = this[PropertySymbol.cacheData];
 		const affectsCache = this[PropertySymbol.affectsCacheList];
 
-		// Increment subtreeVersion: for connected nodes, bumping ownerDocument is O(1) and invalidates all connected caches.
-		// For detached nodes, only bump nodes that actually hold a cache.
+		// Increment subtreeVersion using a monotonic counter so versions never collide across different roots.
+		// For connected nodes, bumping ownerDocument is O(1) and invalidates all connected caches.
+		// For detached nodes, bump nodes that hold a cache.
 		if (isConnected) {
 			if (cache !== null) {
-				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+				this[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
 			}
 			const ownerDoc = this[PropertySymbol.ownerDocument];
 			if (ownerDoc && ownerDoc !== <unknown>this) {
-				ownerDoc[PropertySymbol.subtreeVersion] = ownerDoc[PropertySymbol.subtreeVersion] + 1;
+				ownerDoc[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
 			} else if (cache === null) {
-				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+				this[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
 			}
 		} else {
 			if (cache !== null) {
-				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+				this[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
 			}
 			let current: Node | null =
 				this[PropertySymbol.parentNode] || (<any>this)[PropertySymbol.host] || null;
 			while (current) {
 				if (current[PropertySymbol.cacheData] !== null) {
-					current[PropertySymbol.subtreeVersion] = current[PropertySymbol.subtreeVersion] + 1;
+					current[PropertySymbol.subtreeVersion] = ++nextSubtreeVersion;
 				}
 				current = current[PropertySymbol.parentNode] || (<any>current)[PropertySymbol.host] || null;
 			}

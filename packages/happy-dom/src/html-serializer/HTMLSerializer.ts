@@ -30,7 +30,13 @@ function serializeAttributes(element: Element): string {
 		return '';
 	}
 	let attrStr = '';
-	if (isValue && (!attributes || !attributes.has('is'))) {
+	if (
+		isValue &&
+		(!attributes ||
+			!(attrsMap![PropertySymbol.attrHasNamespaced]
+				? attrsMap!.getNamedItem('is') !== null
+				: attributes.has('is')))
+	) {
 		attrStr = ' is="' + XMLEncodeUtility.encodeHTMLAttributeValue(isValue) + '"';
 	}
 	if (attributes) {

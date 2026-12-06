@@ -258,7 +258,7 @@ export default class NamedNodeMap {
 		}
 
 		const item = this[PropertySymbol.attrItemsByNamespaceURI]!.get(
-			`${namespace || ''}:${localName}`
+			`${namespace || ''}\0${localName}`
 		);
 
 		// It seems like an item cant have a prefix without a namespaceURI
@@ -397,10 +397,24 @@ export default class NamedNodeMap {
 		}
 
 		this[PropertySymbol.attrItemsByNamespaceURI]!.set(
-			`${ns || ''}:${item[PropertySymbol.localName]}`,
+			`${ns || ''}\0${item[PropertySymbol.localName]}`,
 			item
 		);
-		this[PropertySymbol.attrItems]!.set(ns ? `${ns}:${name}` : name, item);
+		if (replacedItem && replacedItem[PropertySymbol.name] !== name) {
+			const oldName = replacedItem[PropertySymbol.name]!;
+			this[PropertySymbol.attrItems]!.delete(`${ns || ''}\0${oldName}`);
+			const oldItemsByName = this[PropertySymbol.attrItemsByName]!.get(oldName);
+			if (oldItemsByName?.length) {
+				const oldIndex = oldItemsByName.indexOf(replacedItem);
+				if (oldIndex !== -1) {
+					oldItemsByName.splice(oldIndex, 1);
+				}
+				if (!oldItemsByName.length) {
+					this[PropertySymbol.attrItemsByName]!.delete(oldName);
+				}
+			}
+		}
+		this[PropertySymbol.attrItems]!.set(`${ns || ''}\0${name}`, item);
 
 		if (!itemsByName?.length) {
 			this[PropertySymbol.attrItemsByName]!.set(name, [item]);
@@ -442,9 +456,9 @@ export default class NamedNodeMap {
 
 		const ns = item[PropertySymbol.namespaceURI];
 		this[PropertySymbol.attrItemsByNamespaceURI]!.delete(
-			`${ns || ''}:${item[PropertySymbol.localName]}`
+			`${ns || ''}\0${item[PropertySymbol.localName]}`
 		);
-		this[PropertySymbol.attrItems]!.delete(ns ? `${ns}:${name}` : name);
+		this[PropertySymbol.attrItems]!.delete(`${ns || ''}\0${name}`);
 
 		const itemsByName = this[PropertySymbol.attrItemsByName]!.get(name);
 
@@ -500,20 +514,25 @@ export default class NamedNodeMap {
 	 */
 	private promoteToNamespaced(): void {
 		this[PropertySymbol.attrHasNamespaced] = true;
-		const items = (this[PropertySymbol.attrItems] ??= new Map());
-		this.materializeAll(items);
+		const oldItems = this[PropertySymbol.attrItems];
+		const items = new Map<string, Attr>();
+		this[PropertySymbol.attrItems] = items;
 		const itemsByNS = (this[PropertySymbol.attrItemsByNamespaceURI] = new Map());
 		const itemsByName = (this[PropertySymbol.attrItemsByName] = new Map());
 
-		for (const attr of (<Map<string, Attr>>items).values()) {
-			const ns = attr[PropertySymbol.namespaceURI];
-			const name = attr[PropertySymbol.name]!;
-			itemsByNS.set(`${ns || ''}:${attr[PropertySymbol.localName]}`, attr);
-			const list = itemsByName.get(name);
-			if (list) {
-				list.push(attr);
-			} else {
-				itemsByName.set(name, [attr]);
+		if (oldItems && oldItems.size > 0) {
+			this.materializeAll(oldItems);
+			for (const attr of (<Map<string, Attr>>oldItems).values()) {
+				const ns = attr[PropertySymbol.namespaceURI];
+				const name = attr[PropertySymbol.name]!;
+				items.set(`${ns || ''}\0${name}`, attr);
+				itemsByNS.set(`${ns || ''}\0${attr[PropertySymbol.localName]}`, attr);
+				const list = itemsByName.get(name);
+				if (list) {
+					list.push(attr);
+				} else {
+					itemsByName.set(name, [attr]);
+				}
 			}
 		}
 	}

@@ -2498,5 +2498,37 @@ describe('QuerySelector', () => {
 			expect(shadowSpan?.matches(':host .shadow-span')).toBe(true);
 			expect(shadowSpan?.matches(':host([my-attr=value]) .shadow-span')).toBe(true);
 		});
+
+		it('Invalidates detached matches() caches when detached ancestors, siblings, or reparented roots mutate', () => {
+			const root = document.createElement('div');
+			const prev = document.createElement('div');
+			const child = document.createElement('div');
+			const leaf = document.createElement('span');
+			child.appendChild(leaf);
+			root.appendChild(prev);
+			root.appendChild(child);
+
+			expect(child.matches('.active > div')).toBe(false);
+			expect(leaf.matches('.active span')).toBe(false);
+			expect(child.matches('.prev + div')).toBe(false);
+
+			root.className = 'active';
+
+			expect(child.matches('.active > div')).toBe(true);
+			expect(leaf.matches('.active span')).toBe(true);
+
+			prev.className = 'prev';
+
+			expect(child.matches('.prev + div')).toBe(true);
+
+			// Reparenting into a fresh detached ancestor also invalidates cached results.
+			const outer = document.createElement('section');
+			outer.className = 'outer';
+			expect(child.matches('.outer .active > div')).toBe(false);
+
+			outer.appendChild(root);
+
+			expect(child.matches('.outer .active > div')).toBe(true);
+		});
 	});
 });

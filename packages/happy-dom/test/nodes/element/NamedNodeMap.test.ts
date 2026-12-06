@@ -214,6 +214,23 @@ describe('NamedNodeMap', () => {
 			element.setAttribute('undefined', 'value1');
 			expect(element.getAttribute(<string>(<unknown>undefined))).toBe('value1');
 		});
+
+		it('Keeps plain and namespaced attribute keys distinct even when namespace + name matches a plain attribute name', () => {
+			element.setAttribute('urn:example:value', 'plain');
+			element.setAttributeNS('urn:example', 'value', 'namespaced');
+
+			expect(element.attributes.length).toBe(2);
+			expect(element.getAttribute('urn:example:value')).toBe('plain');
+			expect(element.getAttributeNS('urn:example', 'value')).toBe('namespaced');
+			expect(element.outerHTML).toBe('<div urn:example:value="plain" value="namespaced"></div>');
+
+			element.removeAttributeNS('urn:example', 'value');
+
+			expect(element.attributes.length).toBe(1);
+			expect(element.getAttribute('urn:example:value')).toBe('plain');
+			expect(element.getAttributeNS('urn:example', 'value')).toBe(null);
+			expect(element.outerHTML).toBe('<div urn:example:value="plain"></div>');
+		});
 	});
 
 	describe('setNamedItemNS()', () => {

@@ -6,8 +6,7 @@ const TIMER = {
 	setTimeout: globalThis.setTimeout.bind(globalThis),
 	clearTimeout: globalThis.clearTimeout.bind(globalThis),
 	setImmediate: globalThis.setImmediate.bind(globalThis),
-	clearImmediate: globalThis.clearImmediate.bind(globalThis),
-	queueMicrotask: globalThis.queueMicrotask.bind(globalThis)
+	clearImmediate: globalThis.clearImmediate.bind(globalThis)
 };
 
 /**
@@ -344,40 +343,6 @@ export default class AsyncTaskManager {
 		}
 
 		// We need to wait for microtasks to complete before resolving.
-		if (
-			runningTimers.length === 0 &&
-			runningImmediates.length === 0 &&
-			!this.runningTaskCount &&
-			!this.runningTimers.length &&
-			!this.runningImmediates.length
-		) {
-			return new Promise((resolve) => {
-				TIMER.queueMicrotask(() => {
-					if (
-						!this.runningTaskCount &&
-						!this.runningTimers.length &&
-						!this.runningImmediates.length
-					) {
-						if (this.#debugTimeout) {
-							TIMER.clearTimeout(this.#debugTimeout);
-						}
-						const resolvers = this.waitUntilCompleteResolvers;
-						if (resolvers.length > 0) {
-							this.waitUntilCompleteResolvers = [];
-							for (const resolver of resolvers) {
-								resolver.resolve();
-							}
-						}
-						this.destroyed = false;
-						resolve();
-					} else {
-						this.waitUntilCompleteResolvers.push({ resolve, reject: () => {} });
-						this.resolveWhenComplete();
-					}
-				});
-			});
-		}
-
 		return new Promise((resolve, reject) => {
 			this.waitUntilCompleteResolvers.push({ resolve, reject });
 			this.resolveWhenComplete();

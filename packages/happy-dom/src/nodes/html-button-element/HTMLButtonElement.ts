@@ -387,11 +387,17 @@ export default class HTMLButtonElement extends HTMLElement {
 
 		const returnValue = super.dispatchEvent(event);
 
+		const attrs = this[PropertySymbol.attributesMap];
+		const hasFormAttr =
+			attrs !== null &&
+			(attrs[PropertySymbol.attrHasNamespaced]
+				? attrs.getNamedItem('form') !== null
+				: (attrs[PropertySymbol.attrItems]?.has('form') ?? false));
+
 		if (
 			isInitialClick &&
 			!event[PropertySymbol.defaultPrevented] &&
-			(this[PropertySymbol.formNode] ||
-				this[PropertySymbol.attributesMap]?.[PropertySymbol.attrItems]?.has('form'))
+			(this[PropertySymbol.formNode] || hasFormAttr)
 		) {
 			const type = this.type;
 			if (type === 'submit' || type === 'reset') {

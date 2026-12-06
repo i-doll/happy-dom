@@ -149,13 +149,11 @@ export default class QuerySelector {
 			);
 		}
 
-		const nodeVersion = node[PropertySymbol.subtreeVersion];
-		const ownerDoc = node[PropertySymbol.isConnected]
-			? node[PropertySymbol.ownerDocument] || node
-			: null;
-		const docVersion = ownerDoc ? ownerDoc[PropertySymbol.subtreeVersion] : -1;
-
 		const cache = node[PropertySymbol.cache].querySelectorAll;
+		const rootForVersion = this.getVersionRoot(node);
+		const nodeVersion = node[PropertySymbol.subtreeVersion];
+		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
+
 		const cachedResult = cache.get(selector);
 
 		if (cachedResult) {
@@ -423,13 +421,11 @@ export default class QuerySelector {
 			);
 		}
 
-		const nodeVersion = node[PropertySymbol.subtreeVersion];
-		const ownerDoc = node[PropertySymbol.isConnected]
-			? node[PropertySymbol.ownerDocument] || node
-			: null;
-		const docVersion = ownerDoc ? ownerDoc[PropertySymbol.subtreeVersion] : -1;
-
 		const cache = node[PropertySymbol.cache].querySelector;
+		const rootForVersion = this.getVersionRoot(node);
+		const nodeVersion = node[PropertySymbol.subtreeVersion];
+		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
+
 		const cachedResult = cache.get(selector);
 
 		if (cachedResult) {
@@ -649,13 +645,11 @@ export default class QuerySelector {
 		}
 
 		const hasCustomScope = options?.scope !== undefined && options.scope !== null;
-		const rootForVersion: Node = element[PropertySymbol.isConnected]
-			? element[PropertySymbol.ownerDocument] || element
-			: element.getRootNode();
-		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
-
 		const cache = !hasCustomScope ? element[PropertySymbol.cache].matches : null;
+		let docVersion = -1;
 		if (cache) {
+			const rootForVersion = this.getVersionRoot(element);
+			docVersion = rootForVersion[PropertySymbol.subtreeVersion];
 			const cachedResult = cache.get(selector);
 			if (cachedResult) {
 				if (cachedResult.result !== null && cachedResult.docVersion === docVersion) {
@@ -701,6 +695,30 @@ export default class QuerySelector {
 		}
 
 		return matchResult;
+	}
+
+	/**
+	 * Returns the root node whose subtreeVersion tracks mutations for this node.
+	 *
+	 * @param node Node.
+	 * @returns Root node.
+	 */
+	private static getVersionRoot(node: Node): Node {
+		if (node[PropertySymbol.isConnected]) {
+			return node[PropertySymbol.ownerDocument] || node;
+		}
+		let root: Node = node;
+		let next: Node | null =
+			root[PropertySymbol.parentNode] || (<any>root)[PropertySymbol.host] || null;
+		while (next) {
+			root = next;
+			next = root[PropertySymbol.parentNode] || (<any>root)[PropertySymbol.host] || null;
+		}
+		if (root[PropertySymbol.cacheData] === null) {
+			// Ensure the detached root tracks mutations in Node.clearCache().
+			void root[PropertySymbol.cache];
+		}
+		return root;
 	}
 
 	/**
