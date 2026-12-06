@@ -21,6 +21,7 @@ import FetchResponseHeaderUtility from './utilities/FetchResponseHeaderUtility.j
 import Zlib from 'zlib';
 import FetchResponseRedirectUtility from './utilities/FetchResponseRedirectUtility.js';
 import FetchCORSUtility from './utilities/FetchCORSUtility.js';
+import BrowserFrameURL from '../browser/utilities/BrowserFrameURL.js';
 import Fetch from './Fetch.js';
 import type IFetchInterceptor from './types/IFetchInterceptor.js';
 import VirtualServerUtility from './utilities/VirtualServerUtility.js';
@@ -49,6 +50,7 @@ export default class SyncFetch {
 	private requestHeaders: IFetchRequestHeaders[] | null;
 	#browserFrame: IBrowserFrame;
 	#window: BrowserWindow;
+	#origin!: string;
 	#unfilteredHeaders: Headers | null = null;
 
 	/**
@@ -102,7 +104,19 @@ export default class SyncFetch {
 	 * @returns Response.
 	 */
 	public send(): ISyncResponse {
-		FetchRequestReferrerUtility.prepareRequest(new URL(this.#window.location.href), this.request);
+		const originURL = BrowserFrameURL.getWindowURL(this.#browserFrame, this.#window);
+		const origin = BrowserFrameURL.getWindowOrigin(this.#browserFrame, this.#window);
+
+		if (!originURL || !origin) {
+			throw new this.#window.DOMException(
+				`Failed to perform request to "${this.request.url}": The window is no longer active.`,
+				DOMExceptionNameEnum.invalidStateError
+			);
+		}
+
+		this.#origin = origin;
+
+		FetchRequestReferrerUtility.prepareRequest(originURL, this.request);
 
 		if (this.requestHeaders) {
 			for (const header of this.requestHeaders) {
@@ -165,13 +179,10 @@ export default class SyncFetch {
 		}
 
 		// Security check for "https" to "http" requests.
-		if (
-			this.request[PropertySymbol.url].protocol === 'http:' &&
-			this.#window.location.protocol === 'https:'
-		) {
+		if (this.request[PropertySymbol.url].protocol === 'http:' && originURL.protocol === 'https:') {
 			throw new this.#window.DOMException(
 				`Mixed Content: The page at '${
-					this.#window.location.href
+					originURL.href
 				}' was loaded over HTTPS, but requested an insecure XMLHttpRequest endpoint '${
 					this.request.url
 				}'. This request has been blocked; the content must be served over HTTPS.`,
@@ -374,9 +385,11 @@ export default class SyncFetch {
 	 * @returns True if it complies with the policy.
 	 */
 	private compliesWithCrossOriginPolicy(): boolean {
+		const origin = this.#origin;
+
 		if (
 			this.disableSameOriginPolicy ||
-			!FetchCORSUtility.isCORS(this.#window.location.href, this.request[PropertySymbol.url])
+			!FetchCORSUtility.isCORS(origin, this.request[PropertySymbol.url])
 		) {
 			return true;
 		}
@@ -389,7 +402,7 @@ export default class SyncFetch {
 		const cacheableRequest: ICacheablePreflightRequest = {
 			url: this.request.url,
 			method: this.request.method,
-			origin: this.#window.location.origin,
+			origin,
 			credentials: this.request.credentials,
 			headers: this.request.headers
 		};
@@ -406,7 +419,7 @@ export default class SyncFetch {
 
 		const corsHeaders = new this.#window.Headers({
 			'Access-Control-Request-Method': this.request.method,
-			Origin: this.#window.location.origin
+			Origin: origin
 		});
 
 		if (requestHeaders.length > 0) {
@@ -438,7 +451,7 @@ export default class SyncFetch {
 			return false;
 		}
 
-		if (allowOrigin !== '*' && allowOrigin !== this.#window.location.origin) {
+		if (allowOrigin !== '*' && allowOrigin !== origin) {
 			return false;
 		}
 
@@ -480,7 +493,7 @@ export default class SyncFetch {
 	private compliesWithCrossOriginResponsePolicy(responseHeaders: Headers): boolean {
 		if (
 			this.disableSameOriginPolicy ||
-			!FetchCORSUtility.isCORS(this.#window.location.href, this.request[PropertySymbol.url]) ||
+			!FetchCORSUtility.isCORS(this.#origin, this.request[PropertySymbol.url]) ||
 			FetchCORSUtility.isPreflightRequired(this.request)
 		) {
 			return true;
@@ -488,7 +501,7 @@ export default class SyncFetch {
 
 		const allowOrigin = responseHeaders.get('Access-Control-Allow-Origin');
 
-		return allowOrigin === '*' || allowOrigin === this.#window.location.origin;
+		return allowOrigin === '*' || allowOrigin === this.#origin;
 	}
 
 	/**
@@ -510,6 +523,7 @@ export default class SyncFetch {
 			headers: FetchRequestHeaderUtility.getRequestHeaders({
 				browserFrame: this.#browserFrame,
 				window: this.#window,
+				origin: this.#origin,
 				request: this.request,
 				baseHeaders: this.#unfilteredHeaders
 			}),
@@ -742,7 +756,7 @@ export default class SyncFetch {
 				if (
 					this.request.credentials === 'omit' ||
 					(this.request.credentials === 'same-origin' &&
-						FetchCORSUtility.isCORS(this.#window.location.href, locationURL))
+						FetchCORSUtility.isCORS(this.#origin, locationURL))
 				) {
 					headers.delete('cookie');
 					headers.delete('cookie2');

@@ -9,9 +9,9 @@ import BrowserFrameValidator from './BrowserFrameValidator.js';
 import AsyncTaskManager from '../../async-task-manager/AsyncTaskManager.js';
 import type FormData from '../../form-data/FormData.js';
 import HistoryScrollRestorationEnum from '../../history/HistoryScrollRestorationEnum.js';
+import type IHistoryItem from '../../history/IHistoryItem.js';
 import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
 import Fetch from '../../fetch/Fetch.js';
-import CrossOriginBrowserWindow from '../../window/CrossOriginBrowserWindow.js';
 
 /**
  * Browser frame navigation utility.
@@ -25,10 +25,11 @@ export default class BrowserFrameNavigator {
 	 * @param options.windowClass Window class.
 	 * @param options.frame Frame.
 	 * @param options.url URL.
+	 * @param [options.sourceFrame] Source frame.
 	 * @param [options.goToOptions] Go to options.
 	 * @param [options.method] Method.
 	 * @param [options.formData] Form data.
-	 * @param [options.disableHistory] Disables adding the navigation to the history.
+	 * @param [options.historyItem] Existing history item to load (reload or traversal) instead of pushing a new one. It becomes the current item only if the navigation is allowed.
 	 * @returns Response.
 	 */
 	public static async navigate(options: {
@@ -37,18 +38,23 @@ export default class BrowserFrameNavigator {
 			options?: { url?: string; width?: number; height?: number }
 		) => BrowserWindow;
 		frame: IBrowserFrame;
+		sourceFrame?: IBrowserFrame;
 		url: string;
 		goToOptions?: IGoToOptions;
 		method?: string;
 		formData?: FormData | null;
-		disableHistory?: boolean;
+		historyItem?: IHistoryItem;
 	}): Promise<Response | null> {
-		const { windowClass, frame, url, formData, method, goToOptions, disableHistory } = options;
+		const { windowClass, frame, url, formData, method, goToOptions, historyItem } = options;
 		const exceptionObserver = frame.page.context.browser[PropertySymbol.exceptionObserver];
-		const referrer = goToOptions?.referrer || frame.window.location.origin;
+		const referrer = goToOptions?.referrer || BrowserFrameURL.getSerializedOrigin(frame);
 		const targetURL = BrowserFrameURL.getRelativeURL(frame, url);
 		const targetURLWithoutHash = new URL(targetURL.href.split('#')[0]);
-		const currentURLWithoutHash = new URL(frame.url.split('#')[0]);
+		const currentURL = new URL(frame.url);
+		const currentURLWithoutHash = new URL(currentURL.href.split('#')[0]);
+		const inheritedOrigin = options.sourceFrame
+			? BrowserFrameURL.getOrigin(options.sourceFrame)
+			: null;
 		const resolveNavigationListeners = (): void => {
 			const listeners = frame[PropertySymbol.listeners].navigation;
 			frame[PropertySymbol.listeners].navigation = [];
@@ -65,32 +71,33 @@ export default class BrowserFrameNavigator {
 		if (
 			targetURLWithoutHash.href === currentURLWithoutHash.href &&
 			targetURL.hash &&
-			targetURL.hash !== frame.window?.location.hash
+			targetURL.hash !== currentURL.hash &&
+			!historyItem
 		) {
 			const history = frame[PropertySymbol.history];
 
-			if (!disableHistory) {
-				history.currentItem.popState = true;
-
-				history.push({
-					title: '',
-					href: targetURL.href,
-					state: null,
-					popState: true,
-					scrollRestoration: HistoryScrollRestorationEnum.manual,
-					method: method || (formData ? 'POST' : 'GET'),
-					formData: formData || null
-				});
-			}
+			history.push({
+				title: '',
+				url: targetURL.href,
+				documentState: history.currentItem.documentState,
+				state: null,
+				scrollRestoration: HistoryScrollRestorationEnum.manual
+			});
 
 			frame.window.location[PropertySymbol.setURL](frame, targetURL.href);
 
 			return null;
 		}
 
-		// Javascript protocol
+		// Handle "javascript" protocol
 		if (targetURL.protocol === 'javascript:') {
 			if (frame && frame.page.context.browser.settings.enableJavaScriptEvaluation) {
+				if (options.sourceFrame && !BrowserFrameURL.isSameOrigin(frame, options.sourceFrame)) {
+					throw new Error(
+						`Unsafe attempt to initiate navigation for frame with origin '${BrowserFrameURL.getOrigin(frame)}' from frame with URL '${options.sourceFrame.url}'. The frame attempting navigation must be same-origin with the target if navigating to a javascript: url`
+					);
+				}
+
 				const readyStateManager = frame.window[PropertySymbol.readyStateManager];
 				const asyncTaskManager = frame[PropertySymbol.asyncTaskManager];
 
@@ -128,21 +135,35 @@ export default class BrowserFrameNavigator {
 		}
 
 		if (!BrowserFrameValidator.validateFrameNavigation(frame)) {
-			if (!frame.page.context.browser.settings.navigation.disableFallbackToSetURL) {
-				if (!disableHistory) {
-					const history = frame[PropertySymbol.history];
-
+			// We should only fallback to setting the URL if the navigation is disabled inside a detached browser frame.
+			// Detached browser frames can't be navigated normally as they are created directly using "new Window()".
+			// Navigating would destroy the window and reference to it.
+			if (
+				!frame.page.context.browser.settings.navigation.disableFallbackToSetURL &&
+				BrowserFrameValidator.isDetachedBrowserFrame(frame)
+			) {
+				const history = frame[PropertySymbol.history];
+				if (historyItem) {
+					history.currentItem = historyItem;
+					history.currentItem.url = targetURL.href;
+					history.currentItem.documentState = {
+						...history.currentItem.documentState,
+						url: targetURL.href
+					};
+				} else {
 					history.push({
 						title: '',
-						href: targetURL.href,
+						url: targetURL.href,
+						documentState: {
+							url: targetURL.href,
+							method: method || (formData ? 'POST' : 'GET'),
+							formData: formData || null,
+							inheritedOrigin
+						},
 						state: null,
-						popState: false,
-						scrollRestoration: HistoryScrollRestorationEnum.auto,
-						method: method || (formData ? 'POST' : 'GET'),
-						formData: formData || null
+						scrollRestoration: HistoryScrollRestorationEnum.auto
 					});
 				}
-
 				frame.window.location[PropertySymbol.setURL](frame, targetURL.href);
 			}
 
@@ -150,17 +171,25 @@ export default class BrowserFrameNavigator {
 		}
 
 		// History management.
-		if (!disableHistory) {
-			const history = frame[PropertySymbol.history];
+		const history = frame[PropertySymbol.history];
 
+		if (historyItem) {
+			// The new document is shared by all items of the entry's document state.
+			history.currentItem = historyItem;
+			historyItem.documentState.url = targetURL.href;
+		} else {
+			const navigationMethod = method || (formData ? 'POST' : 'GET');
 			history.push({
 				title: '',
-				href: targetURL.href,
+				url: targetURL.href,
+				documentState: {
+					url: targetURL.href,
+					method: navigationMethod,
+					formData: formData || null,
+					inheritedOrigin
+				},
 				state: null,
-				popState: false,
-				scrollRestoration: HistoryScrollRestorationEnum.auto,
-				method: method || (formData ? 'POST' : 'GET'),
-				formData: formData || null
+				scrollRestoration: HistoryScrollRestorationEnum.auto
 			});
 		}
 
@@ -170,29 +199,11 @@ export default class BrowserFrameNavigator {
 		const width = previousWindow.innerWidth;
 		const height = previousWindow.innerHeight;
 		const devicePixelRatio = previousWindow.devicePixelRatio;
-		const parentWindow = frame.parentFrame ? frame.parentFrame.window : frame.page.mainFrame.window;
-		const topWindow = frame.page.mainFrame.window;
 
 		// Create new Window
 		frame[PropertySymbol.asyncTaskManager] = new AsyncTaskManager(frame);
 		(<BrowserWindow>frame.window) = new windowClass(frame, { url: targetURL.href, width, height });
 		(<number>frame.window.devicePixelRatio) = devicePixelRatio;
-
-		if (frame === frame.page.mainFrame) {
-			frame.window[PropertySymbol.parent] = frame.window;
-			frame.window[PropertySymbol.top] = frame.window;
-		} else if (BrowserFrameURL.hasOpaqueOrigin(targetURL)) {
-			const opaqueOriginParentWindow = new CrossOriginBrowserWindow(parentWindow);
-			const opaqueOriginTopWindow =
-				parentWindow === topWindow
-					? opaqueOriginParentWindow
-					: new CrossOriginBrowserWindow(topWindow);
-			frame.window[PropertySymbol.parent] = <BrowserWindow>(<unknown>opaqueOriginParentWindow);
-			frame.window[PropertySymbol.top] = <BrowserWindow>(<unknown>opaqueOriginTopWindow);
-		} else {
-			frame.window[PropertySymbol.parent] = parentWindow;
-			frame.window[PropertySymbol.top] = topWindow;
-		}
 
 		if (exceptionObserver) {
 			exceptionObserver.observe(frame.window);
@@ -223,7 +234,13 @@ export default class BrowserFrameNavigator {
 			destroyWindowAndAsyncTaskManager();
 		}
 
-		// About protocol
+		// Popups should loose their opener references
+		for (const page of frame[PropertySymbol.openedPages]) {
+			page.mainFrame[PropertySymbol.opener] = null;
+		}
+		frame[PropertySymbol.openedPages] = [];
+
+		// Handle "about" protocol URL
 		if (targetURL.protocol === 'about:') {
 			if (goToOptions?.beforeContentCallback) {
 				goToOptions.beforeContentCallback(frame.window);
@@ -237,7 +254,7 @@ export default class BrowserFrameNavigator {
 		}
 
 		// Start navigation
-		const readyStateManager = frame.window[PropertySymbol.readyStateManager];
+		let readyStateManager = frame.window[PropertySymbol.readyStateManager];
 		const asyncTaskManager = frame[PropertySymbol.asyncTaskManager];
 		const abortController = new frame.window.AbortController();
 		const timeout = setTimeout(() => {
@@ -251,7 +268,7 @@ export default class BrowserFrameNavigator {
 		}, goToOptions?.timeout ?? 30000);
 		asyncTaskManager.startTimer(timeout);
 
-		const taskID = readyStateManager.startTask();
+		let taskID = readyStateManager.startTask();
 		const finalize = (): void => {
 			clearTimeout(timeout);
 			asyncTaskManager.endTimer(timeout);
@@ -283,12 +300,12 @@ export default class BrowserFrameNavigator {
 
 		try {
 			response = await fetch.send();
+			const responseURL = new URL(response.url || targetURL.href);
 
 			// Handles the "X-Frame-Options" header for child frames.
 			if (frame.parentFrame) {
-				const originURL = frame.parentFrame.window.location;
 				const xFrameOptions = response.headers?.get('X-Frame-Options')?.toLowerCase();
-				const isSameOrigin = BrowserFrameURL.isSameOrigin(originURL, targetURL);
+				const isSameOrigin = BrowserFrameURL.isSameOriginURL(frame.parentFrame, responseURL);
 
 				if (xFrameOptions === 'deny' || (xFrameOptions === 'sameorigin' && !isSameOrigin)) {
 					throw new Error(
@@ -308,8 +325,43 @@ export default class BrowserFrameNavigator {
 			return null;
 		}
 
-		if (response.url) {
-			frame.window[PropertySymbol.location][PropertySymbol.setURL](frame, response.url);
+		// A redirect gives only this item a new document state, even if it ends at the original URL.
+		// Other items of the previous document state keep it and load it again when traversed to.
+		// @see https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching
+		if (response.url && (response.redirected || response.url !== history.currentItem.url)) {
+			const previousOrigin = BrowserFrameURL.getOrigin(frame);
+			history.currentItem.url = response.url;
+			history.currentItem.documentState = {
+				...history.currentItem.documentState,
+				url: response.url
+			};
+			history.currentItem.state = null;
+			if (previousOrigin !== BrowserFrameURL.getOrigin(frame)) {
+				// References to the provisional document's window must not expose the redirected document.
+				const redirectedWindow = frame.window;
+				(<BrowserWindow>frame.window) = new windowClass(frame, {
+					url: response.url,
+					width: redirectedWindow.innerWidth,
+					height: redirectedWindow.innerHeight
+				});
+				(<number>frame.window.devicePixelRatio) = redirectedWindow.devicePixelRatio;
+				frame.window.name = redirectedWindow.name;
+				(<number>frame.window.screenLeft) = redirectedWindow.screenLeft;
+				(<number>frame.window.screenX) = redirectedWindow.screenX;
+				(<number>frame.window.screenTop) = redirectedWindow.screenTop;
+				(<number>frame.window.screenY) = redirectedWindow.screenY;
+				frame.window.document[PropertySymbol.referrer] = referrer;
+				if (exceptionObserver) {
+					exceptionObserver.disconnect(redirectedWindow);
+					exceptionObserver.observe(frame.window);
+				}
+				readyStateManager.endTask(taskID);
+				redirectedWindow[PropertySymbol.destroy]();
+				readyStateManager = frame.window[PropertySymbol.readyStateManager];
+				taskID = readyStateManager.startTask();
+			} else {
+				frame.window[PropertySymbol.location][PropertySymbol.setURL](frame, response.url);
+			}
 		}
 
 		if (!response.ok) {
@@ -365,53 +417,10 @@ export default class BrowserFrameNavigator {
 		frame: IBrowserFrame;
 		goToOptions?: IGoToOptions;
 	}): Promise<Response | null> {
-		const { windowClass, frame, goToOptions } = options;
-		const history = frame[PropertySymbol.history];
-		const historyItem = history.items[history.items.indexOf(history.currentItem) - 1];
-
-		if (!historyItem) {
-			return new Promise((resolve) => {
-				frame.window.requestAnimationFrame(() => {
-					const listeners = frame[PropertySymbol.listeners].navigation;
-					frame[PropertySymbol.listeners].navigation = [];
-					for (const listener of listeners) {
-						listener();
-					}
-					resolve(null);
-				});
-			});
-		}
-
-		const fromOrigin = new URL(history.currentItem.href).origin;
-		const toOrigin = new URL(historyItem.href).origin;
-
-		history.currentItem = historyItem;
-
-		if (!historyItem.popState || fromOrigin !== toOrigin) {
-			return BrowserFrameNavigator.navigate({
-				windowClass,
-				frame,
-				goToOptions: {
-					...goToOptions,
-					referrer: frame.url
-				},
-				url: historyItem.href,
-				method: historyItem.method,
-				formData: historyItem.formData,
-				disableHistory: true
-			});
-		}
-
-		frame.window.location[PropertySymbol.setURL](frame, historyItem.href);
-
-		frame.window.dispatchEvent(
-			new frame.window.PopStateEvent('popstate', {
-				state: historyItem.state,
-				hasUAVisualTransition: false
-			})
-		);
-
-		return Promise.resolve(null);
+		return this.navigateSteps({
+			...options,
+			steps: -1
+		});
 	}
 
 	/**
@@ -430,53 +439,10 @@ export default class BrowserFrameNavigator {
 		frame: IBrowserFrame;
 		goToOptions?: IGoToOptions;
 	}): Promise<Response | null> {
-		const { windowClass, frame, goToOptions } = options;
-		const history = frame[PropertySymbol.history];
-		const historyItem = history.items[history.items.indexOf(history.currentItem) + 1];
-
-		if (!historyItem) {
-			return new Promise((resolve) => {
-				frame.window.requestAnimationFrame(() => {
-					const listeners = frame[PropertySymbol.listeners].navigation;
-					frame[PropertySymbol.listeners].navigation = [];
-					for (const listener of listeners) {
-						listener();
-					}
-					resolve(null);
-				});
-			});
-		}
-
-		const fromOrigin = new URL(history.currentItem.href).origin;
-		const toOrigin = new URL(historyItem.href).origin;
-
-		history.currentItem = historyItem;
-
-		if (!historyItem.popState || fromOrigin !== toOrigin) {
-			return BrowserFrameNavigator.navigate({
-				windowClass,
-				frame,
-				goToOptions: {
-					...goToOptions,
-					referrer: frame.url
-				},
-				url: historyItem.href,
-				method: historyItem.method,
-				formData: historyItem.formData,
-				disableHistory: true
-			});
-		}
-
-		frame.window.location[PropertySymbol.setURL](frame, historyItem.href);
-
-		frame.window.dispatchEvent(
-			new frame.window.PopStateEvent('popstate', {
-				state: historyItem.state,
-				hasUAVisualTransition: false
-			})
-		);
-
-		return Promise.resolve(null);
+		return this.navigateSteps({
+			...options,
+			steps: 1
+		});
 	}
 
 	/**
@@ -503,9 +469,7 @@ export default class BrowserFrameNavigator {
 
 		const { windowClass, frame, goToOptions, steps } = options;
 		const history = frame[PropertySymbol.history];
-		const fromIndex = history.items.indexOf(history.currentItem);
-		const toIndex = fromIndex + steps;
-		const historyItem = history.items[toIndex];
+		const historyItem = history.items[history.items.indexOf(history.currentItem) + steps];
 
 		if (!historyItem) {
 			return new Promise((resolve) => {
@@ -520,28 +484,7 @@ export default class BrowserFrameNavigator {
 			});
 		}
 
-		const fromOrigin = new URL(history.currentItem.href).origin;
-		let isPopState = true;
-
-		if (steps < 0) {
-			for (let i = fromIndex; i > toIndex; i--) {
-				if (!history.items[i].popState || fromOrigin !== new URL(history.items[i].href).origin) {
-					isPopState = false;
-					break;
-				}
-			}
-		} else {
-			for (let i = fromIndex; i < toIndex; i++) {
-				if (!history.items[i].popState || fromOrigin !== new URL(history.items[i].href).origin) {
-					isPopState = false;
-					break;
-				}
-			}
-		}
-
-		history.currentItem = historyItem;
-
-		if (!isPopState) {
+		if (historyItem.documentState !== history.currentItem.documentState) {
 			return BrowserFrameNavigator.navigate({
 				windowClass,
 				frame,
@@ -549,14 +492,15 @@ export default class BrowserFrameNavigator {
 					...goToOptions,
 					referrer: frame.url
 				},
-				url: historyItem.href,
-				method: historyItem.method,
-				formData: historyItem.formData,
-				disableHistory: true
+				url: historyItem.url,
+				method: historyItem.documentState.method,
+				formData: historyItem.documentState.formData,
+				historyItem
 			});
 		}
 
-		frame.window.location[PropertySymbol.setURL](frame, historyItem.href);
+		history.currentItem = historyItem;
+		frame.window.location[PropertySymbol.setURL](frame, historyItem.url);
 
 		frame.window.dispatchEvent(
 			new frame.window.PopStateEvent('popstate', {
@@ -594,10 +538,10 @@ export default class BrowserFrameNavigator {
 				...goToOptions,
 				referrer: frame.url
 			},
-			url: history.currentItem.href,
-			method: history.currentItem.method,
-			formData: history.currentItem.formData,
-			disableHistory: true
+			url: history.currentItem.url,
+			method: history.currentItem.documentState.method,
+			formData: history.currentItem.documentState.formData,
+			historyItem: history.currentItem
 		});
 	}
 }

@@ -24,6 +24,9 @@ import type HTMLDialogElement from '../html-dialog-element/HTMLDialogElement.js'
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
 import type HTMLTextAreaElement from '../html-text-area-element/HTMLTextAreaElement.js';
 import type HTMLOutputElement from '../html-output-element/HTMLOutputElement.js';
+import BrowserFrameURL from '../../browser/utilities/BrowserFrameURL.js';
+import DOMTokenList from '../../dom/DOMTokenList.js';
+import BrowserPageFactory from '../../browser/utilities/BrowserPageFactory.js';
 
 /**
  * HTML Form Element.
@@ -39,6 +42,7 @@ export default class HTMLFormElement extends HTMLElement {
 	public [PropertySymbol.elements]: HTMLFormControlsCollection | null = null;
 	public [PropertySymbol.proxy]: HTMLFormElement;
 	#isLockedForReset = false;
+	public [PropertySymbol.relList]: DOMTokenList | null = null;
 
 	/* eslint-enable jsdoc/require-jsdoc */
 
@@ -407,6 +411,49 @@ export default class HTMLFormElement extends HTMLElement {
 	}
 
 	/**
+	 * Returns rel.
+	 *
+	 * @returns Rel.
+	 */
+	public get rel(): string {
+		return this.getAttribute('rel') || '';
+	}
+
+	/**
+	 * Sets rel.
+	 *
+	 * @param rel Rel.
+	 */
+	public set rel(rel: string) {
+		this.setAttribute('rel', rel);
+	}
+
+	/**
+	 * Returns rel list.
+	 *
+	 * @returns Rel list.
+	 */
+	public get relList(): DOMTokenList {
+		if (!this[PropertySymbol.relList]) {
+			this[PropertySymbol.relList] = new DOMTokenList(
+				PropertySymbol.illegalConstructor,
+				this,
+				'rel'
+			);
+		}
+		return <DOMTokenList>this[PropertySymbol.relList];
+	}
+
+	/**
+	 * Sets rel list.
+	 *
+	 * @param value Value.
+	 */
+	public set relList(value: string) {
+		this.setAttribute('rel', value);
+	}
+
+	/**
 	 * Submits form. No submit event is raised. In particular, the form's "submit" event handler is not run.
 	 */
 	public submit(): void {
@@ -687,14 +734,22 @@ export default class HTMLFormElement extends HTMLElement {
 				targetFrame = browserFrame.parentFrame ?? browserFrame;
 				break;
 			case '_blank':
-				const newPage = browserFrame.page.context.newPage();
+				const noreferrer = this.relList.contains('noreferrer') || this.relList.contains('noopener');
+				const newPage = BrowserPageFactory.createBlankPage(browserFrame, {
+					noreferrer
+				});
 				targetFrame = newPage.mainFrame;
-				targetFrame[PropertySymbol.openerFrame] = browserFrame;
 				break;
 		}
 
+		const url = BrowserFrameURL.getRelativeURL(browserFrame, action);
+
+		if (targetFrame.page.mainFrame === targetFrame && url.protocol === 'data:') {
+			browserFrame.window.console.error('Not allowed to navigate top frame to data URL: ' + url);
+			return;
+		}
+
 		if (method === 'get') {
-			const url = new URL(action);
 			url.search = '';
 
 			for (const [key, value] of formData) {
@@ -706,11 +761,12 @@ export default class HTMLFormElement extends HTMLElement {
 			BrowserFrameNavigator.navigate({
 				windowClass,
 				frame: targetFrame,
+				sourceFrame: browserFrame,
 				url: url.href,
 				goToOptions: {
-					referrer: browserFrame.page.mainFrame.window.location.origin
+					referrer: BrowserFrameURL.getSerializedOrigin(browserFrame)
 				}
-			});
+			}).catch((error) => browserFrame.page.console.error(error));
 
 			return;
 		}
@@ -718,12 +774,13 @@ export default class HTMLFormElement extends HTMLElement {
 		BrowserFrameNavigator.navigate({
 			windowClass,
 			frame: targetFrame,
+			sourceFrame: browserFrame,
 			method: method,
 			url: action,
 			formData,
 			goToOptions: {
-				referrer: browserFrame.page.mainFrame.window.location.origin
+				referrer: BrowserFrameURL.getSerializedOrigin(browserFrame)
 			}
-		});
+		}).catch((error) => browserFrame.page.console.error(error));
 	}
 }

@@ -15,6 +15,7 @@ import type { Socket } from 'net';
 import Stream from 'stream';
 import DataURIParser from './data-uri/DataURIParser.js';
 import FetchCORSUtility from './utilities/FetchCORSUtility.js';
+import BrowserFrameURL from '../browser/utilities/BrowserFrameURL.js';
 import Request from './Request.js';
 import Response from './Response.js';
 import type Event from '../event/Event.js';
@@ -70,6 +71,7 @@ export default class Fetch {
 	private onRequestEnd: ((transmitted: number) => void) | null;
 	#browserFrame: IBrowserFrame;
 	#window: BrowserWindow;
+	#origin: string | null = null;
 	#unfilteredHeaders: Headers | null = null;
 
 	/**
@@ -139,7 +141,19 @@ export default class Fetch {
 			);
 		}
 
-		FetchRequestReferrerUtility.prepareRequest(new URL(this.#window.location.href), this.request);
+		const originURL = BrowserFrameURL.getWindowURL(this.#browserFrame, this.#window);
+		const origin = BrowserFrameURL.getWindowOrigin(this.#browserFrame, this.#window);
+
+		if (!originURL || !origin) {
+			throw new this.#window.DOMException(
+				`Failed to perform request to "${this.request.url}": The window is no longer active.`,
+				DOMExceptionNameEnum.invalidStateError
+			);
+		}
+
+		this.#origin = origin;
+
+		FetchRequestReferrerUtility.prepareRequest(originURL, this.request);
 
 		if (this.requestHeaders) {
 			for (const header of this.requestHeaders) {
@@ -198,13 +212,10 @@ export default class Fetch {
 		}
 
 		// Security check for "https" to "http" requests.
-		if (
-			this.request[PropertySymbol.url].protocol === 'http:' &&
-			this.#window.location.protocol === 'https:'
-		) {
+		if (this.request[PropertySymbol.url].protocol === 'http:' && originURL.protocol === 'https:') {
 			throw new this.#window.DOMException(
 				`Mixed Content: The page at '${
-					this.#window.location.href
+					originURL.href
 				}' was loaded over HTTPS, but requested an insecure XMLHttpRequest endpoint '${
 					this.request.url
 				}'. This request has been blocked; the content must be served over HTTPS.`,
@@ -459,9 +470,11 @@ export default class Fetch {
 	 * @returns True if it complies with the policy.
 	 */
 	private async compliesWithCrossOriginPolicy(): Promise<boolean> {
+		const origin = this.#origin!;
+
 		if (
 			this.disableSameOriginPolicy ||
-			!FetchCORSUtility.isCORS(this.#window.location.href, this.request[PropertySymbol.url])
+			!FetchCORSUtility.isCORS(origin, this.request[PropertySymbol.url])
 		) {
 			return true;
 		}
@@ -474,7 +487,7 @@ export default class Fetch {
 		const cacheableRequest: ICacheablePreflightRequest = {
 			url: this.request.url,
 			method: this.request.method,
-			origin: this.#window.location.origin,
+			origin,
 			credentials: this.request.credentials,
 			headers: this.request.headers
 		};
@@ -491,7 +504,7 @@ export default class Fetch {
 
 		const corsHeaders = new this.#window.Headers({
 			'Access-Control-Request-Method': this.request.method,
-			Origin: this.#window.location.origin
+			Origin: origin
 		});
 
 		if (requestHeaders.length > 0) {
@@ -523,7 +536,7 @@ export default class Fetch {
 			return false;
 		}
 
-		if (allowOrigin !== '*' && allowOrigin !== this.#window.location.origin) {
+		if (allowOrigin !== '*' && allowOrigin !== origin) {
 			return false;
 		}
 
@@ -565,7 +578,7 @@ export default class Fetch {
 	private compliesWithCrossOriginResponsePolicy(responseHeaders: Headers): boolean {
 		if (
 			this.disableSameOriginPolicy ||
-			!FetchCORSUtility.isCORS(this.#window.location.href, this.request[PropertySymbol.url]) ||
+			!FetchCORSUtility.isCORS(this.#origin!, this.request[PropertySymbol.url]) ||
 			FetchCORSUtility.isPreflightRequired(this.request)
 		) {
 			return true;
@@ -573,7 +586,7 @@ export default class Fetch {
 
 		const allowOrigin = responseHeaders.get('Access-Control-Allow-Origin');
 
-		return allowOrigin === '*' || allowOrigin === this.#window.location.origin;
+		return allowOrigin === '*' || allowOrigin === this.#origin;
 	}
 
 	/**
@@ -653,6 +666,7 @@ export default class Fetch {
 				headers: FetchRequestHeaderUtility.getRequestHeaders({
 					browserFrame: this.#browserFrame,
 					window: this.#window,
+					origin: this.#origin!,
 					request: this.request,
 					baseHeaders: this.#unfilteredHeaders
 				}),
@@ -1093,7 +1107,7 @@ export default class Fetch {
 				if (
 					this.request.credentials === 'omit' ||
 					(this.request.credentials === 'same-origin' &&
-						FetchCORSUtility.isCORS(this.#window.location.href, locationURL))
+						FetchCORSUtility.isCORS(this.#origin!, locationURL))
 				) {
 					headers.delete('cookie');
 					headers.delete('cookie2');
