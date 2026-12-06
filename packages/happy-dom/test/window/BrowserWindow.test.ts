@@ -458,6 +458,24 @@ describe('BrowserWindow', () => {
 		});
 	});
 
+	describe('get top()', () => {
+		it('Returns the internal window reference for a top-level window, so it can be replaced by a global object.', () => {
+			const globalObject = <BrowserWindow>(<unknown>{});
+			expect(window.top).toBe(window);
+			window[PropertySymbol.window] = globalObject;
+			expect(window.top).toBe(globalObject);
+		});
+	});
+
+	describe('get parent()', () => {
+		it('Returns the internal window reference for a top-level window, so it can be replaced by a global object.', () => {
+			const globalObject = <BrowserWindow>(<unknown>{});
+			expect(window.parent).toBe(window);
+			window[PropertySymbol.window] = globalObject;
+			expect(window.parent).toBe(globalObject);
+		});
+	});
+
 	describe('get location()', () => {
 		it('Returns an instance of Location', () => {
 			expect(window.location).toBeInstanceOf(Location);

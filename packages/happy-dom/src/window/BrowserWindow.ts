@@ -2045,9 +2045,11 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 */
 	public get top(): BrowserWindow {
 		if (this.closed) {
-			return this;
+			return this[PropertySymbol.window];
 		}
-		return this.#browserFrame.page.mainFrame[PropertySymbol.windowAccess].getWindow(this);
+		const top = this.#browserFrame.page.mainFrame[PropertySymbol.windowAccess].getWindow(this);
+		// Self references go through the internal "window" property, as it can be replaced by the global object (e.g. by GlobalRegistrator).
+		return top === this ? this[PropertySymbol.window] : top;
 	}
 
 	/**
@@ -2059,10 +2061,11 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		if (this[PropertySymbol.parent]) {
 			return this[PropertySymbol.parent];
 		}
-		if (this.closed) {
-			return this;
+		if (this.closed || !this.#browserFrame.parentFrame) {
+			return this[PropertySymbol.window];
 		}
-		return this.#browserFrame.parentFrame?.[PropertySymbol.windowAccess].getWindow(this) || this;
+		const parent = this.#browserFrame.parentFrame[PropertySymbol.windowAccess].getWindow(this);
+		return parent === this ? this[PropertySymbol.window] : parent;
 	}
 
 	/**
