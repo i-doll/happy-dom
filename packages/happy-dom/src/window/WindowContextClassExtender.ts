@@ -46,6 +46,8 @@ import DOMPointReadOnlyImplementation from '../dom/DOMPointReadOnly.js';
 import DOMPointImplementation from '../dom/DOMPoint.js';
 import AnimationImplementation from '../animation/Animation.js';
 import KeyframeEffectImplementation from '../animation/KeyframeEffect.js';
+import IntersectionObserver from '../intersection-observer/IntersectionObserver.js';
+import ClassPrototypeEnumerability from '../utilities/ClassPrototypeEnumerability.js';
 
 /* eslint-disable jsdoc/require-jsdoc */
 const CLASS_FACTORIES: Array<[string, (window: BrowserWindow) => any]> = [
@@ -405,6 +407,9 @@ const CLASS_FACTORIES: Array<[string, (window: BrowserWindow) => any]> = [
 ];
 /* eslint-enable jsdoc/require-jsdoc */
 
+// IntersectionObserver is exposed without a Window context subclass, so its own prototype is made enumerable once.
+ClassPrototypeEnumerability.makeEnumerable(IntersectionObserver);
+
 const LAZY_CLASS_DESCRIPTORS: PropertyDescriptorMap = {};
 
 for (const [name, factory] of CLASS_FACTORIES) {
@@ -413,6 +418,8 @@ for (const [name, factory] of CLASS_FACTORIES) {
 		enumerable: true,
 		get(this: BrowserWindow) {
 			const cls = factory(this);
+			// Makes interface members enumerable on the extended class prototype, as they are in browsers.
+			ClassPrototypeEnumerability.makeEnumerable(cls, Object.getPrototypeOf(cls));
 			Object.defineProperty(this, name, {
 				value: cls,
 				configurable: true,
@@ -467,6 +474,7 @@ export default class WindowContextClassExtender {
 		// All other 43 extended classes are lazily instantiated via BrowserWindow.prototype getters.
 		class HTMLDocument extends HTMLDocumentImplementation {}
 		HTMLDocument.prototype[PropertySymbol.window] = window;
+		ClassPrototypeEnumerability.makeEnumerable(HTMLDocument, HTMLDocumentImplementation);
 		(<typeof HTMLDocument>window.HTMLDocument) = HTMLDocument;
 		/* eslint-enable jsdoc/require-jsdoc */
 	}
