@@ -3094,6 +3094,19 @@ describe('CSSStyleDeclaration', () => {
 	});
 
 	describe('setProperty()', () => {
+		it('Treats a null value as an empty string and a null priority as no priority.', () => {
+			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
+				element
+			});
+
+			declaration.setProperty('color', 'red', null);
+			expect(element.getAttribute('style')).toBe('color: red;');
+
+			declaration.setProperty('color', null);
+			expect(declaration.getPropertyValue('color')).toBe('');
+			expect(element.getAttribute('style')).toBe(null);
+		});
+
 		it('Sets a CSS property when using element.', () => {
 			const declaration = new CSSStyleDeclaration(PropertySymbol.illegalConstructor, window, {
 				element
