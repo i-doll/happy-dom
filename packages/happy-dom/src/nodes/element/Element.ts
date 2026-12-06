@@ -459,8 +459,13 @@ export default class Element
 			if (this[PropertySymbol.rootNode] !== null) {
 				textNode[PropertySymbol.rootNode] = this[PropertySymbol.rootNode];
 			}
-			this[PropertySymbol.nodeArray] = [textNode];
+			if (this[PropertySymbol.childNodes] !== null) {
+				childNodes.push(textNode);
+			} else {
+				this[PropertySymbol.nodeArray] = [textNode];
+			}
 			if (
+				this[PropertySymbol.parentNode] !== null ||
 				this[PropertySymbol.cacheData] !== null ||
 				this[PropertySymbol.affectsCacheList] !== null ||
 				this[PropertySymbol.computedStyleCache] !== null
@@ -644,6 +649,9 @@ export default class Element
 						key,
 						typeof entry === 'string' ? entry : (entry[PropertySymbol.value] ?? '')
 					);
+					if (key.charCodeAt(0) === 111 && key.charCodeAt(1) === 110) {
+						clone[PropertySymbol.hasEventAttributes] = true;
+					}
 				}
 			} else {
 				for (const attr of srcAttrs![PropertySymbol.items].values()) {
@@ -2156,11 +2164,10 @@ export default class Element
 		}
 
 		if (bucket.elements.length === 1) {
-			const remaining = bucket.elements[0];
-			elementIdMap.set(id, remaining);
 			if ((<any>window)[id] === bucket.htmlCollection) {
-				(<any>window)[id] = remaining;
+				(<any>window)[id] = bucket.elements[0];
 			}
+			bucket.htmlCollection = null;
 		} else if (!bucket.elements.length) {
 			elementIdMap.delete(id);
 

@@ -1524,4 +1524,20 @@ describe('Node', () => {
 			expect(div1.isSameNode(div2)).toBe(false);
 		});
 	});
+
+	describe('appendChild() cache invalidation', () => {
+		it('Invalidates cached queries on detached ancestors when appending to a descendant.', () => {
+			const root = document.createElement('div');
+			const inner = document.createElement('div');
+			root.appendChild(inner);
+
+			expect(root.querySelectorAll('*').length).toBe(1);
+
+			const child = document.createElement('span');
+			inner.appendChild(child);
+
+			expect(root.querySelectorAll('*').length).toBe(2);
+			expect(root.querySelectorAll('*')[1]).toBe(child);
+		});
+	});
 });

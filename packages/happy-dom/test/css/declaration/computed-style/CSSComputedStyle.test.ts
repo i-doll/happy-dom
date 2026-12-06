@@ -133,5 +133,43 @@ describe('CSSComputedStyle', () => {
 
 			expect(propertyManager.get('width')).toBe(null);
 		});
+
+		it('Handles nested computed-style lookup triggered by em/rem media queries.', () => {
+			const style = document.createElement('style');
+			style.textContent = '@media (min-width: 1em) { div { color: red; } }';
+			document.head.appendChild(style);
+			document.body.appendChild(element);
+
+			const cs = window.getComputedStyle(element);
+			expect(cs.color).toBe('red');
+		});
+
+		it('Preserves source order across nested conditional rules.', () => {
+			const style = document.createElement('style');
+			style.textContent =
+				'@supports (display: block) { .unused {} .x { color: red; } @supports (display: block) { .x { color: blue; } } }';
+			document.head.appendChild(style);
+			element.className = 'x';
+			document.body.appendChild(element);
+
+			const cs = window.getComputedStyle(element);
+			expect(cs.color).toBe('blue');
+		});
+
+		it('Applies tag stylesheet rules to SVG elements including mixed-case tag names.', () => {
+			const style = document.createElement('style');
+			style.textContent = 'rect { fill: red; } linearGradient { opacity: 0.5; }';
+			document.head.appendChild(style);
+
+			const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+			const grad = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
+			svg.appendChild(rect);
+			svg.appendChild(grad);
+			document.body.appendChild(svg);
+
+			expect(window.getComputedStyle(rect).fill).toBe('red');
+			expect(window.getComputedStyle(grad).opacity).toBe('0.5');
+		});
 	});
 });

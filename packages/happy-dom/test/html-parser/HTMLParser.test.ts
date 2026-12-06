@@ -2341,5 +2341,19 @@ describe('HTMLParser', () => {
 				'<div><!--&lt;3 &#60;3 &#x3C;3 --&gt; --></div>'
 			);
 		});
+
+		it('Preserves raw-text content when closing tag is omitted at EOF.', () => {
+			const div = window.document.createElement('div');
+			div.innerHTML = '<script>hello &amp; world';
+			expect(div.children.length).toBe(1);
+			expect(div.children[0].tagName).toBe('SCRIPT');
+			expect(div.children[0].textContent).toBe('hello &amp; world');
+
+			const styleHost = window.document.createElement('div');
+			styleHost.innerHTML = '<style>.a { color: red; }';
+			expect(styleHost.children.length).toBe(1);
+			expect(styleHost.children[0].tagName).toBe('STYLE');
+			expect(styleHost.children[0].textContent).toBe('.a { color: red; }');
+		});
 	});
 });

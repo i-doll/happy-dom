@@ -26,6 +26,8 @@ import CSSVariableFormatter from '../property-manager/utilities/CSSVariableForma
 import type HTMLElement from '../../../nodes/html-element/HTMLElement.js';
 import type Node from '../../../nodes/node/Node.js';
 import type SelectorItem from '../../../query-selector/SelectorItem.js';
+import NamespaceURI from '../../../config/NamespaceURI.js';
+import StringUtility from '../../../utilities/StringUtility.js';
 
 const CSS_MEASUREMENT_REGEXP = /[0-9.]+(px|rem|em|vw|vh|%|vmin|vmax|cm|mm|in|pt|pc|Q)/g;
 const EMPTY_SHEETS: CSSStyleSheet[] = [];
@@ -263,10 +265,13 @@ export default class CSSComputedStyle {
 	 */
 	public static getComputedStyle(element: Element): CSSPropertyManager {
 		const inst = this.sharedInstance;
+		const prevElement = inst.element;
 		inst.element = element;
-		const res = inst.getComputedStyle();
-		inst.element = <any>null;
-		return res;
+		try {
+			return inst.getComputedStyle();
+		} finally {
+			inst.element = prevElement;
+		}
 	}
 
 	/**
@@ -1270,7 +1275,11 @@ export default class CSSComputedStyle {
 			if (index.byTag.size > 0) {
 				const tagName = el[PropertySymbol.tagName];
 				if (tagName) {
-					const entries = index.byTag.get(tagName);
+					const lookupTag =
+						el[PropertySymbol.namespaceURI] === NamespaceURI.html
+							? tagName
+							: StringUtility.asciiUpperCase(tagName);
+					const entries = index.byTag.get(lookupTag);
 					if (entries) {
 						this.testBucket(el, entries, matched, orderOffset);
 					}
@@ -1291,7 +1300,8 @@ export default class CSSComputedStyle {
 					elements,
 					scopeElements,
 					cssRules: [cond.rule],
-					orderBase: orderOffset + cond.order
+					orderBase: orderOffset + cond.order,
+					orderCounter: { value: 0 }
 				});
 			}
 		}
@@ -1339,6 +1349,8 @@ export default class CSSComputedStyle {
 	 * @param [options.hostElement] Host element.
 	 * @param [options.scopeElement] Scope element.
 	 * @param [options.orderBase] Rule order base.
+	 * @param [options.orderCounter] Monotonic counter for nested rules.
+	 * @param [options.orderCounter.value] Counter value.
 	 */
 	private parseCSSRules(options: {
 		cssRules: CSSRule[];
@@ -1347,6 +1359,7 @@ export default class CSSComputedStyle {
 		hostElement?: IStyleAndElement | null;
 		scopeElement?: IStyleAndElement | null;
 		orderBase?: number;
+		orderCounter?: { value: number };
 	}): void {
 		if (!options.hostElement && !options.elements.length) {
 			return;
@@ -1354,12 +1367,14 @@ export default class CSSComputedStyle {
 
 		const window = this.element[PropertySymbol.window];
 		const orderBase = options.orderBase ?? 0;
+		const orderCounter = options.orderCounter ?? { value: 0 };
 
 		for (let rIdx = 0, rMax = options.cssRules.length; rIdx < rMax; rIdx++) {
 			const rule = options.cssRules[rIdx];
 			if (rule.type === CSSRuleTypeEnum.styleRule) {
 				const styleRule = <CSSStyleRule>rule;
 				const selectorText: string = styleRule[PropertySymbol.selectorText];
+				const ruleOrder = orderBase + ++orderCounter.value * 1e-6;
 				if (selectorText) {
 					for (let e = 0, eMax = options.elements.length; e < eMax; e++) {
 						const element = options.elements[e];
@@ -1372,7 +1387,7 @@ export default class CSSComputedStyle {
 								rule: styleRule,
 								cssText: null,
 								priorityWeight: match.priorityWeight,
-								order: orderBase + rIdx * 0.0001
+								order: ruleOrder
 							});
 						}
 					}
@@ -1391,7 +1406,8 @@ export default class CSSComputedStyle {
 					cssRules: (<CSSMediaRule>rule).cssRules,
 					hostElement: options.hostElement,
 					scopeElement: options.scopeElement,
-					orderBase
+					orderBase,
+					orderCounter
 				});
 			} else if (rule.type === CSSRuleTypeEnum.supportsRule) {
 				if (window.CSS.supports((<CSSSupportsRule>rule).conditionText)) {
@@ -1400,7 +1416,8 @@ export default class CSSComputedStyle {
 						cssRules: (<CSSSupportsRule>rule).cssRules,
 						hostElement: options.hostElement,
 						scopeElement: options.scopeElement,
-						orderBase
+						orderBase,
+						orderCounter
 					});
 				}
 			} else if (rule.type === CSSRuleTypeEnum.containerRule) {
@@ -1445,7 +1462,8 @@ export default class CSSComputedStyle {
 							cssRules: (<CSSScopeRule>rule).cssRules,
 							hostElement: options.hostElement,
 							scopeElement: scope,
-							orderBase
+							orderBase,
+							orderCounter
 						});
 					}
 				}

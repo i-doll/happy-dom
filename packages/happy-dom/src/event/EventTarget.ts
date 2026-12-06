@@ -358,9 +358,13 @@ function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 					if (current[PropertySymbol.listenersMap] !== null) {
 						callDispatchEventListeners(current, event);
 					} else if ((<any>current)[PropertySymbol.hasEventAttributes] !== false) {
-						const pel = (<any>current)[PropertySymbol.propertyEventListeners];
-						if (!pel || pel.size !== 0) {
+						if ((<any>current)[PropertySymbol.hasEventAttributes] === true) {
 							callDispatchEventListeners(current, event);
+						} else {
+							const pel = (<any>current)[PropertySymbol.propertyEventListeners];
+							if (!pel || pel.size !== 0) {
+								callDispatchEventListeners(current, event);
+							}
 						}
 					}
 				} else {

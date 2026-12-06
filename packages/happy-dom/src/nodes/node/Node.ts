@@ -654,6 +654,7 @@ export default class Node extends EventTarget {
 					this[PropertySymbol.elementArray].push(<Element>node);
 				}
 				if (
+					this[PropertySymbol.parentNode] !== null ||
 					this[PropertySymbol.cacheData] !== null ||
 					this[PropertySymbol.affectsCacheList] !== null ||
 					this[PropertySymbol.computedStyleCache] !== null
@@ -670,6 +671,7 @@ export default class Node extends EventTarget {
 					this[PropertySymbol.nodeArray].push(node);
 				}
 				if (
+					this[PropertySymbol.parentNode] !== null ||
 					this[PropertySymbol.cacheData] !== null ||
 					this[PropertySymbol.affectsCacheList] !== null ||
 					this[PropertySymbol.computedStyleCache] !== null
@@ -1414,9 +1416,18 @@ export default class Node extends EventTarget {
 		const parentOwnerDocument = parent[PropertySymbol.ownerDocument] || <Document>parent;
 		let ownerDocChanged = false;
 		if (this[PropertySymbol.ownerDocument] !== parentOwnerDocument) {
+			const newWindow = parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
 			this[PropertySymbol.ownerDocument] = parentOwnerDocument;
-			this[PropertySymbol.window] =
-				parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
+			if (this[PropertySymbol.window] !== newWindow) {
+				this[PropertySymbol.window] = newWindow;
+				if (
+					newWindow &&
+					this[PropertySymbol.listenersMap] !== null &&
+					this[PropertySymbol.listenersMap].capturing.size > 0
+				) {
+					newWindow[PropertySymbol.hasCaptureListeners] = true;
+				}
+			}
 			ownerDocChanged = true;
 		}
 

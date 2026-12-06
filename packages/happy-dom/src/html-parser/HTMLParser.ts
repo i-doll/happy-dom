@@ -326,6 +326,12 @@ export default class HTMLParser {
 				}
 
 				if (!closed) {
+					if (rawStart < len && this.currentNode) {
+						this.currentNode[PropertySymbol.appendChild](
+							this.rootDocument!.createTextNode(html.slice(rawStart)),
+							true
+						);
+					}
 					textStart = len;
 				}
 				continue;
