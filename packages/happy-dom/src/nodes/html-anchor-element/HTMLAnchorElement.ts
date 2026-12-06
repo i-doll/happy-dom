@@ -292,7 +292,8 @@ export default class HTMLAnchorElement extends HTMLElement implements IHTMLHyper
 			this[PropertySymbol.relList] = new DOMTokenList(
 				PropertySymbol.illegalConstructor,
 				this,
-				'rel'
+				'rel',
+				['noreferrer', 'noopener', 'opener']
 			);
 		}
 		return <DOMTokenList>this[PropertySymbol.relList];

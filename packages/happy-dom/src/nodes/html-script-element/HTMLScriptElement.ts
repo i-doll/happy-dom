@@ -80,7 +80,8 @@ export default class HTMLScriptElement extends HTMLElement {
 			this[PropertySymbol.blocking] = new DOMTokenList(
 				PropertySymbol.illegalConstructor,
 				this,
-				'blocking'
+				'blocking',
+				['render']
 			);
 		}
 		return this[PropertySymbol.blocking];

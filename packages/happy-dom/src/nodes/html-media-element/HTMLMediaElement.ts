@@ -459,7 +459,8 @@ export default class HTMLMediaElement extends HTMLElement {
 			this[PropertySymbol.controlsList] = new DOMTokenList(
 				PropertySymbol.illegalConstructor,
 				this,
-				'controlslist'
+				'controlslist',
+				['nodownload', 'nofullscreen', 'noremoteplayback', 'noplaybackrate']
 			);
 		}
 

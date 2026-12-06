@@ -152,7 +152,8 @@ export default class HTMLAreaElement extends HTMLElement implements IHTMLHyperli
 			this[PropertySymbol.relList] = new DOMTokenList(
 				PropertySymbol.illegalConstructor,
 				this,
-				'rel'
+				'rel',
+				['noreferrer', 'noopener', 'opener']
 			);
 		}
 		return <DOMTokenList>this[PropertySymbol.relList];

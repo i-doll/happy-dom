@@ -181,7 +181,8 @@ export default class HTMLIFrameElement extends HTMLElement {
 			this[PropertySymbol.sandbox] = new DOMTokenList(
 				PropertySymbol.illegalConstructor,
 				this,
-				'sandbox'
+				'sandbox',
+				SANDBOX_FLAGS
 			);
 		}
 		return <DOMTokenList>this[PropertySymbol.sandbox];
