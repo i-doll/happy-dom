@@ -191,6 +191,67 @@ function getInheritValue(
 }
 
 /**
+ * Computes the custom properties declared on an element.
+ *
+ * The var() references in a custom property are substituted on the element that declares it, against the custom properties of that same element, so that children inherit the substituted values. Custom properties in a reference cycle are invalid, which is represented by an empty string so that they hide a value further up the tree.
+ *
+ * @see https://www.w3.org/TR/css-variables-1/#cycles
+ * @param parsedChunks Parsed declarations of the element in cascade order.
+ * @param inherited Computed custom properties inherited from the parent element.
+ * @returns Computed values of the declared custom properties, or null if none are declared.
+ */
+function computeDeclaredVariables(
+	parsedChunks: IParsedDeclarations[],
+	inherited: { [k: string]: string } | null
+): { [k: string]: string } | null {
+	let declared: { [k: string]: string } | null = null;
+	let importantNames: Set<string> | null = null;
+	for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
+		if (!parsedChunks[c].hasVariables) {
+			continue;
+		}
+		const rules = parsedChunks[c].rules;
+		for (let r = 0, rMax = rules.length; r < rMax; r++) {
+			const rule = rules[r];
+			const name = rule.name;
+			if (name.charCodeAt(0) !== 45 || name.charCodeAt(1) !== 45) {
+				continue;
+			}
+			if (rule.important || importantNames === null || !importantNames.has(name)) {
+				if (declared === null) {
+					declared = {};
+				}
+				declared[name] = rule.value.trim();
+				if (rule.important) {
+					if (importantNames === null) {
+						importantNames = new Set();
+					}
+					importantNames.add(name);
+				}
+			}
+		}
+	}
+
+	if (declared === null) {
+		return null;
+	}
+
+	// Declared values shadow the inherited ones, which are already computed.
+	const scope: { [k: string]: string } = inherited
+		? Object.assign(Object.create(inherited), declared)
+		: declared;
+	const computed: { [k: string]: string } = {};
+	for (const name in declared) {
+		const value = declared[name];
+		computed[name] =
+			value.indexOf('var(') !== -1
+				? CSSVariableFormatter.resolveVariables(value, scope, name)
+				: value;
+	}
+	return computed;
+}
+
+/**
  * Gets or parses a static CSS text string from the default element CSS cache.
  *
  * @param cssText CSS text.
@@ -412,7 +473,6 @@ export default class CSSComputedStyle {
 				let inheritedShared = false;
 				let cssVariables: { [k: string]: string } | null = null;
 				let varsShared = false;
-				let hasVariables = false;
 				let rootFontSize: string | number = htmlFontSize;
 				let parentFontSize: string | number = 16;
 				const renderMeasurements = !settings?.disableComputedStyleRendering;
@@ -425,7 +485,6 @@ export default class CSSComputedStyle {
 					if (cachedVars) {
 						cssVariables = cachedVars;
 						varsShared = true;
-						hasVariables = true;
 					}
 					if (deepestCachedEntry!.inherited !== undefined) {
 						dstInherited = deepestCachedEntry!.inherited;
@@ -438,7 +497,6 @@ export default class CSSComputedStyle {
 									cssVariables = {};
 								}
 								cssVariables[name] = prop.value;
-								hasVariables = true;
 							}
 							if ((<any>CSSComputedStyleInheritedProperties)[name]) {
 								if (dstInherited === null) {
@@ -528,21 +586,16 @@ export default class CSSComputedStyle {
 						parsedChunks.push(buildParsedDeclarations(elementStyleAttribute));
 					}
 
-					for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
-						if (parsedChunks[c].hasVariables) {
-							if (cssVariables === null) {
-								cssVariables = {};
-								varsShared = false;
-							} else if (varsShared) {
-								cssVariables = Object.assign({}, cssVariables);
-								varsShared = false;
-							}
-							const vars = parsedChunks[c].variables;
-							for (const varName in vars) {
-								cssVariables[varName] = vars[varName];
-								hasVariables = true;
-							}
+					const declaredVariables = computeDeclaredVariables(parsedChunks, cssVariables);
+					if (declaredVariables !== null) {
+						if (cssVariables === null) {
+							cssVariables = {};
+							varsShared = false;
+						} else if (varsShared) {
+							cssVariables = Object.assign({}, cssVariables);
+							varsShared = false;
 						}
+						Object.assign(cssVariables, declaredVariables);
 					}
 
 					const dstProps = propertyManager.properties;
@@ -576,12 +629,13 @@ export default class CSSComputedStyle {
 							const name = rule.name;
 							const rawVal = rule.value.trim();
 							const important = rule.important;
+							// Custom properties are already computed on this element.
 							let parsedValue =
-								hasVariables || rawVal.indexOf('var(') !== -1
-									? rawVal.indexOf('var(') !== -1
-										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {}, name)
-										: rawVal
-									: rawVal;
+								name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45
+									? cssVariables![name]
+									: rawVal.indexOf('var(') !== -1
+										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {})
+										: rawVal;
 
 							if (parsedValue === 'inherit') {
 								if (propertyManager.get(name)?.important && !important) {
@@ -963,13 +1017,11 @@ export default class CSSComputedStyle {
 						// The parent's inherited properties, before this element's declarations change them.
 						parentInherited = Object.assign({}, dstInherited);
 					}
-					if (parsedChunks[c].hasVariables) {
-						const vars = parsedChunks[c].variables;
-						for (const varName in vars) {
-							cssVariables[varName] = vars[varName];
-							hasVariables = true;
-						}
-					}
+				}
+				const declaredVariables = computeDeclaredVariables(parsedChunks, cssVariables);
+				if (declaredVariables !== null) {
+					Object.assign(cssVariables, declaredVariables);
+					hasVariables = true;
 				}
 
 				// Pass 2: Apply CSS declarations
@@ -997,12 +1049,13 @@ export default class CSSComputedStyle {
 						const name = rule.name;
 						const rawVal = rule.value.trim();
 						const important = rule.important;
+						// Custom properties are already computed on this element.
 						let parsedValue =
-							hasVariables || rawVal.indexOf('var(') !== -1
-								? rawVal.indexOf('var(') !== -1
-									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables, name)
-									: rawVal
-								: rawVal;
+							name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45
+								? cssVariables[name]
+								: rawVal.indexOf('var(') !== -1
+									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables)
+									: rawVal;
 
 						if (parsedValue === 'inherit') {
 							if (propertyManager.get(name)?.important && !important) {
