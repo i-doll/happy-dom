@@ -457,18 +457,15 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 
 			if (this.#timedOut) {
 				this.#readyState = XMLHttpRequestReadyStateEnum.done;
-				this.#dispatchEvent(new Event('readystatechange'));
-				this.#dispatchEvent(new ProgressEvent('timeout'));
-				this.#dispatchEvent(new Event('loadend'));
+				this.#dispatchRequestError(new ProgressEvent('timeout'));
 				asyncTaskManager.endTask(taskID);
 				return;
 			}
 
 			this.#aborted = true;
+			this.#readyState = XMLHttpRequestReadyStateEnum.done;
+			this.#dispatchRequestError(new ProgressEvent('abort'));
 			this.#readyState = XMLHttpRequestReadyStateEnum.unsent;
-			this.#dispatchEvent(new ProgressEvent('abort'));
-			this.#dispatchEvent(new ProgressEvent('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
 			asyncTaskManager.endTask(taskID);
 		});
 
@@ -502,14 +499,13 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 				if (this.#aborted) {
 					return;
 				}
+				this.#readyState = XMLHttpRequestReadyStateEnum.done;
+				this.#dispatchRequestError(new ProgressEvent('abort'));
 				this.#readyState = XMLHttpRequestReadyStateEnum.unsent;
-				this.#dispatchEvent(new ProgressEvent('abort'));
 			} else {
 				this.#readyState = XMLHttpRequestReadyStateEnum.done;
-				this.#dispatchEvent(new ErrorEvent('error', { error, message: error.message }));
+				this.#dispatchRequestError(new ErrorEvent('error', { error, message: error.message }));
 			}
-			this.#dispatchEvent(new ProgressEvent('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
 			asyncTaskManager.endTask(taskID);
 		};
 
@@ -536,7 +532,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		this.#readyState = XMLHttpRequestReadyStateEnum.headersReceived;
 
 		this.#dispatchEvent(new Event('readystatechange'));
-		if (!isCurrent()) {
+
+		// A "readystatechange" listener may have called open() or abort() synchronously, discarding the response.
+		if (!isCurrent() || this.#response === null) {
 			return;
 		}
 
@@ -550,7 +548,8 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			let eventError: Error;
 			try {
 				for await (const chunk of response.body) {
-					if (!isCurrent()) {
+					// A "progress" listener may have called open() or abort() synchronously.
+					if (!isCurrent() || this.#response === null) {
 						return;
 					}
 					const chunkBuffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
@@ -580,7 +579,8 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			}
 		}
 
-		if (!isCurrent()) {
+		// A "progress" listener may have called open() or abort() synchronously during the last iteration.
+		if (!isCurrent() || this.#response === null) {
 			return;
 		}
 
@@ -647,11 +647,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			this.#response = fetch.send();
 		} catch (error) {
 			this.#readyState = XMLHttpRequestReadyStateEnum.done;
-			this.#dispatchEvent(
+			this.#dispatchRequestError(
 				new ErrorEvent('error', { error: <Error>error, message: (<Error>error).message })
 			);
-			this.#dispatchEvent(new ProgressEvent('loadend'));
-			this.#dispatchEvent(new Event('readystatechange'));
 			return;
 		}
 
@@ -691,6 +689,23 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			this[PropertySymbol.window].clearTimeout(this.#timeoutTimer);
 			this.#timeoutTimer = null;
 		}
+	}
+
+	/**
+	 * Runs the request error steps: discards the response, then dispatches
+	 * "readystatechange" followed by the given event and finally "loadend".
+	 *
+	 * @see https://xhr.spec.whatwg.org/#request-error-steps
+	 * @param event Event to dispatch, e.g. an "abort" event or an "error" ErrorEvent.
+	 */
+	#dispatchRequestError(event: Event): void {
+		this.#response = null;
+		this.#responseBody = null;
+		this.#accumulatedData = Buffer.from([]);
+
+		this.#dispatchEvent(new Event('readystatechange'));
+		this.#dispatchEvent(event);
+		this.#dispatchEvent(new ProgressEvent('loadend'));
 	}
 
 	/**

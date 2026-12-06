@@ -1358,7 +1358,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.responseText).toBe(responseText);
 		});
@@ -1495,7 +1495,7 @@ describe('XMLHttpRequest', () => {
 			});
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(isTimeoutTriggered).toBe(false);
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
@@ -1551,6 +1551,77 @@ describe('XMLHttpRequest', () => {
 			});
 		});
 
+		it('Runs the request error steps in the order defined by the spec.', async () => {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(function (): Promise<Response> {
+				return new Promise((_resolve, reject) => {
+					this.request.signal.addEventListener('abort', () => {
+						reject(new DOMException('The operation was aborted.', DOMExceptionNameEnum.abortError));
+					});
+				});
+			});
+
+			const events: string[] = [];
+
+			request.open('GET', REQUEST_URL, true);
+			request.send();
+
+			for (const type of ['readystatechange', 'abort', 'error', 'loadend']) {
+				request.addEventListener(type, () => events.push(`${type}:${request.readyState}`));
+			}
+
+			request.abort();
+
+			expect(events).toEqual([
+				`readystatechange:${XMLHttpRequestReadyStateEnum.done}`,
+				`abort:${XMLHttpRequestReadyStateEnum.done}`,
+				`loadend:${XMLHttpRequestReadyStateEnum.done}`
+			]);
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
+
+			await window.happyDOM.waitUntilComplete();
+		});
+
+		it('Discards the response when aborted from a "readystatechange" listener after the headers are received.', async () => {
+			vi.spyOn(Fetch.prototype, 'send').mockImplementation(async function () {
+				return <Response>{
+					headers: <Headers>new Headers({ 'Content-Type': 'text/plain' }),
+					body: new ReadableStream({
+						start(controller) {
+							controller.enqueue('responseText');
+							controller.close();
+						}
+					})
+				};
+			});
+
+			const events: string[] = [];
+
+			request.open('GET', REQUEST_URL, true);
+			request.addEventListener('readystatechange', () => {
+				events.push(`readystatechange:${request.readyState}`);
+				if (request.readyState === XMLHttpRequestReadyStateEnum.headersReceived) {
+					request.abort();
+				}
+			});
+			for (const type of ['abort', 'load', 'progress', 'loadend']) {
+				request.addEventListener(type, () => events.push(type));
+			}
+			request.send();
+
+			await window.happyDOM.waitUntilComplete();
+
+			expect(events).toEqual([
+				`readystatechange:${XMLHttpRequestReadyStateEnum.loading}`,
+				`readystatechange:${XMLHttpRequestReadyStateEnum.headersReceived}`,
+				`readystatechange:${XMLHttpRequestReadyStateEnum.done}`,
+				'abort',
+				'loadend'
+			]);
+			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
+			expect(request.getAllResponseHeaders()).toBe('');
+			expect(request.responseText).toBe('');
+		});
+
 		it('Does nothing if the request has not been opened.', () => {
 			expect(() => request.abort()).not.toThrow();
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.unsent);
@@ -1575,7 +1646,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
 			expect(request.responseText).toBe(responseText);
@@ -1651,7 +1722,7 @@ describe('XMLHttpRequest', () => {
 
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(request.readyState).toBe(XMLHttpRequestReadyStateEnum.done);
 			expect(request.response).toBeInstanceOf(Blob);
@@ -1674,7 +1745,7 @@ describe('XMLHttpRequest', () => {
 			});
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 		});
 
 		it('Throws an exception if called when the ready state is done', async () => {
@@ -1685,7 +1756,7 @@ describe('XMLHttpRequest', () => {
 			request.open('GET', REQUEST_URL, true);
 			request.send();
 
-			await window.happyDOM?.waitUntilComplete();
+			await window.happyDOM.waitUntilComplete();
 
 			expect(() => request.overrideMimeType('application/xml')).toThrow(
 				new window.DOMException(
