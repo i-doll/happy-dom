@@ -326,6 +326,41 @@ describe('HTMLIFrameElement', () => {
 			expect(element.contentDocument === null).toBe(true);
 		});
 
+		it(`Dispatches an error event and logs an error if the Happy DOM setting "enableIframePageLoading" is set to false.`, () => {
+			const browser = new Browser();
+			const page = browser.newPage();
+			const document = page.mainFrame.window.document;
+			const element = <HTMLIFrameElement>document.createElement('iframe');
+			const events: string[] = [];
+
+			element.addEventListener('load', () => events.push('load'));
+			element.addEventListener('error', () => events.push('error'));
+			element.src = 'https://localhost:8080/iframe.html';
+			document.body.appendChild(element);
+
+			expect(events).toEqual(['error']);
+			expect(page.virtualConsolePrinter.readAsString()).toContain(
+				'NotSupportedError: Failed to load iframe page "https://localhost:8080/iframe.html". Iframe page loading is disabled.'
+			);
+		});
+
+		it(`Dispatches a load event without logging an error if the Happy DOM setting "enableIframePageLoading" is set to false and "handleDisabledFileLoadingAsSuccess" is set to true.`, () => {
+			const browser = new Browser({ settings: { handleDisabledFileLoadingAsSuccess: true } });
+			const page = browser.newPage();
+			const document = page.mainFrame.window.document;
+			const element = <HTMLIFrameElement>document.createElement('iframe');
+			const events: string[] = [];
+
+			element.addEventListener('load', () => events.push('load'));
+			element.addEventListener('error', () => events.push('error'));
+			element.src = 'https://localhost:8080/iframe.html';
+			document.body.appendChild(element);
+
+			expect(events).toEqual(['load']);
+			expect(element.contentWindow).toBe(null);
+			expect(page.virtualConsolePrinter.readAsString()).toBe('');
+		});
+
 		it(`Dispatches an error event if the response of the iframe page has an "x-frame-options" header set to "deny".`, async () => {
 			const responseHTML = '<html><head></head><body>Test</body></html>';
 

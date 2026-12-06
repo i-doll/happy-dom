@@ -245,7 +245,12 @@ export default class HTMLLinkElement extends HTMLElement {
 		const rel = this.getAttribute('rel');
 		const href = this.getAttribute('href');
 
-		if (rel && href) {
+		// A document without a browsing context (e.g. created by DOMParser) doesn't load resources.
+		if (
+			rel &&
+			href &&
+			this[PropertySymbol.ownerDocument] === this[PropertySymbol.window].document
+		) {
 			switch (rel) {
 				case 'stylesheet':
 					this.#loadStyleSheet(href);
@@ -283,7 +288,11 @@ export default class HTMLLinkElement extends HTMLElement {
 			const rel = this.getAttribute('rel');
 			const href = this.getAttribute('href');
 
-			if (rel && href) {
+			if (
+				rel &&
+				href &&
+				this[PropertySymbol.ownerDocument] === this[PropertySymbol.window].document
+			) {
 				switch (rel) {
 					case 'stylesheet':
 						this.#loadStyleSheet(href);

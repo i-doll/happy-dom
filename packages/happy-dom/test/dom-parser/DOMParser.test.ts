@@ -5,6 +5,8 @@ import DOMParserHTML from './data/DOMParserHTML.js';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import XMLSerializer from '../../src/xml-serializer/XMLSerializer.js';
 import HTMLElement from '../../src/nodes/html-element/HTMLElement.js';
+import type HTMLLinkElement from '../../src/nodes/html-link-element/HTMLLinkElement.js';
+import type Event from '../../src/event/Event.js';
 import type Document from '../../src/nodes/document/Document.js';
 import Fetch from '../../src/fetch/Fetch.js';
 import ResourceFetch from '../../src/fetch/ResourceFetch.js';
@@ -313,6 +315,80 @@ describe('DOMParser', () => {
 
 			expect(customElement.connectedCount).toBe(1);
 			expect(customElement.disconnectedCount).toBe(0);
+		});
+
+		it("Doesn't load iframes, stylesheets or scripts, as the parsed document has no browsing context.", () => {
+			const window = new Window({
+				url: 'https://localhost:8080/',
+				settings: {
+					enableJavaScriptEvaluation: true,
+					enableIframePageLoading: true,
+					enableCSSFileLoading: true,
+					suppressCodeGenerationFromStringsWarning: true
+				}
+			});
+			const fetchSpy = vi.spyOn(Fetch.prototype, 'send');
+			const resourceFetchSpy = vi.spyOn(ResourceFetch.prototype, 'fetch');
+			const resourceFetchSyncSpy = vi.spyOn(ResourceFetch.prototype, 'fetchSync');
+			const events: string[] = [];
+
+			const newDocument = new window.DOMParser().parseFromString(
+				`<html>
+					<head>
+						<link rel="stylesheet" href="/style.css">
+						<script src="/script.js"></script>
+					</head>
+					<body>
+						<iframe src="/iframe.html"></iframe>
+					</body>
+				</html>`,
+				'text/html'
+			);
+
+			const iframe = newDocument.createElement('iframe');
+			const link = newDocument.createElement('link');
+			const script = newDocument.createElement('script');
+
+			for (const element of [iframe, link, script]) {
+				element.addEventListener('load', () => events.push(`${element.tagName}:load`));
+				element.addEventListener('error', () => events.push(`${element.tagName}:error`));
+			}
+
+			iframe.src = '/iframe2.html';
+			link.rel = 'stylesheet';
+			link.href = '/style2.css';
+			script.src = '/script2.js';
+
+			newDocument.body.append(iframe, link, script);
+
+			expect(newDocument.querySelector('iframe')?.contentWindow).toBe(null);
+			expect(iframe.contentWindow).toBe(null);
+			expect(link.sheet).toBe(null);
+			expect(fetchSpy).not.toHaveBeenCalled();
+			expect(resourceFetchSpy).not.toHaveBeenCalled();
+			expect(resourceFetchSyncSpy).not.toHaveBeenCalled();
+			expect(events).toEqual([]);
+			expect(window.happyDOM.virtualConsolePrinter.readAsString()).toBe('');
+		});
+
+		it('Loads a stylesheet from a parsed document when it is moved to the window document.', () => {
+			const newDocument = domParser.parseFromString(
+				'<html><head><link rel="stylesheet" href="https://localhost:8080/style.css"></head></html>',
+				'text/html'
+			);
+			const link = <HTMLLinkElement>newDocument.querySelector('link');
+			let errorEvent: Event | null = null;
+
+			link.addEventListener('error', (event) => (errorEvent = event));
+
+			expect(window.happyDOM.virtualConsolePrinter.readAsString()).toBe('');
+
+			document.head.appendChild(link);
+
+			expect(errorEvent).not.toBe(null);
+			expect(window.happyDOM.virtualConsolePrinter.readAsString()).toContain(
+				'Failed to load external stylesheet "https://localhost:8080/style.css". CSS file loading is disabled.'
+			);
 		});
 	});
 });

@@ -370,7 +370,8 @@ export default class HTMLIFrameElement extends HTMLElement {
 		const window = this[PropertySymbol.window];
 		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
 
-		if (!browserFrame) {
+		// A document without a browsing context (e.g. created by DOMParser) doesn't load iframes.
+		if (!browserFrame || this[PropertySymbol.ownerDocument] !== window.document) {
 			return;
 		}
 
@@ -411,16 +412,19 @@ export default class HTMLIFrameElement extends HTMLElement {
 			return;
 		}
 
-		if (
-			browserFrame.page.context.browser.settings.disableIframePageLoading ||
-			!browserFrame.page.context.browser.settings.enableIframePageLoading
-		) {
-			const error = new window.DOMException(
-				`Failed to load iframe page "${targetURL.href}". Iframe page loading is disabled.`,
-				DOMExceptionNameEnum.notSupportedError
-			);
-			browserFrame.page.console.error(error);
-			this.dispatchEvent(new Event('error'));
+		const browserSettings = browserFrame.page.context.browser.settings;
+
+		if (browserSettings.disableIframePageLoading || !browserSettings.enableIframePageLoading) {
+			if (browserSettings.handleDisabledFileLoadingAsSuccess) {
+				this.dispatchEvent(new Event('load'));
+			} else {
+				const error = new window.DOMException(
+					`Failed to load iframe page "${targetURL.href}". Iframe page loading is disabled.`,
+					DOMExceptionNameEnum.notSupportedError
+				);
+				browserFrame.page.console.error(error);
+				this.dispatchEvent(new Event('error'));
+			}
 			return;
 		}
 

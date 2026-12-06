@@ -350,7 +350,11 @@ export default class HTMLScriptElement extends HTMLElement {
 
 		super[PropertySymbol.connectedToDocument]();
 
-		if (this[PropertySymbol.disableEvaluation]) {
+		// A document without a browsing context (e.g. created by DOMParser) doesn't run or load scripts.
+		if (
+			this[PropertySymbol.disableEvaluation] ||
+			this[PropertySymbol.ownerDocument] !== this[PropertySymbol.window].document
+		) {
 			return;
 		}
 
@@ -395,7 +399,8 @@ export default class HTMLScriptElement extends HTMLElement {
 		if (
 			attribute[PropertySymbol.name] === 'src' &&
 			attribute[PropertySymbol.value] !== null &&
-			this[PropertySymbol.isConnected]
+			this[PropertySymbol.isConnected] &&
+			this[PropertySymbol.ownerDocument] === this[PropertySymbol.window].document
 		) {
 			if (this.getAttribute('type') === 'module') {
 				this.#loadModule(attribute[PropertySymbol.value]);
