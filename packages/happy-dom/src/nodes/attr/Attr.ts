@@ -17,7 +17,7 @@ export default class Attr extends Node implements Attr {
 	public declare [PropertySymbol.name]: string | null;
 	public declare [PropertySymbol.localName]: string | null;
 	public declare [PropertySymbol.prefix]: string | null;
-	public declare [PropertySymbol.value]: string | null;
+	public declare [PropertySymbol.value]: string;
 	public declare [PropertySymbol.specified]: boolean;
 	public declare [PropertySymbol.ownerElement]: Element | null;
 
@@ -45,7 +45,7 @@ export default class Attr extends Node implements Attr {
 	 *
 	 * @returns Value.
 	 */
-	public get value(): string | null {
+	public get value(): string {
 		return this[PropertySymbol.value];
 	}
 
@@ -54,8 +54,8 @@ export default class Attr extends Node implements Attr {
 	 *
 	 * @param value Value.
 	 */
-	public set value(value: string) {
-		this[PropertySymbol.value] = value;
+	public set value(value: string | null) {
+		this[PropertySymbol.value] = value === null ? 'null' : String(value);
 	}
 
 	/**
@@ -137,6 +137,6 @@ Attr.prototype[PropertySymbol.namespaceURI] = null;
 Attr.prototype[PropertySymbol.name] = null;
 Attr.prototype[PropertySymbol.localName] = null;
 Attr.prototype[PropertySymbol.prefix] = null;
-Attr.prototype[PropertySymbol.value] = null;
+Attr.prototype[PropertySymbol.value] = '';
 Attr.prototype[PropertySymbol.specified] = true;
 Attr.prototype[PropertySymbol.ownerElement] = null;
