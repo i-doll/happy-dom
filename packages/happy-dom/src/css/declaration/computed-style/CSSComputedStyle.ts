@@ -44,6 +44,7 @@ interface IParsedDeclarations {
 	rules: Array<{ name: string; value: string; important: boolean }>;
 	variables: { [k: string]: string };
 	hasVariables: boolean;
+	hasInherit: boolean;
 	resolvedEntries: IResolvedEntry[] | null;
 }
 
@@ -155,7 +156,38 @@ function buildParsedDeclarations(cssText: string): IParsedDeclarations {
 		}
 	}
 
-	return { cssText, rules, variables, hasVariables, resolvedEntries };
+	return {
+		cssText,
+		rules,
+		variables,
+		hasVariables,
+		hasInherit: cssText.indexOf('inherit') !== -1,
+		resolvedEntries
+	};
+}
+
+/**
+ * Returns the value a declaration with the "inherit" keyword takes from the parent's inherited properties.
+ *
+ * @param parentInherited Inherited properties of the parent.
+ * @param name Property name.
+ * @returns Value, or null if the parent has no value to inherit.
+ */
+function getInheritValue(
+	parentInherited: { [k: string]: { value: string; important: boolean } } | null,
+	name: string
+): string | null {
+	if (parentInherited === null) {
+		return null;
+	}
+	const direct = parentInherited[name];
+	if (direct) {
+		return direct.value;
+	}
+	// Shorthands (e.g. "font") are composed from their longhands.
+	const parentPropertyManager = new CSSPropertyManager();
+	parentPropertyManager.properties = parentInherited;
+	return parentPropertyManager.get(name)?.value || null;
 }
 
 /**
@@ -450,6 +482,8 @@ export default class CSSComputedStyle {
 					}
 
 					const parsedChunks: IParsedDeclarations[] = [];
+					// Copy-on-write keeps this the parent's inherited properties while the element is processed.
+					const parentInherited = dstInherited;
 
 					const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
 					if (defaultCSS) {
@@ -542,18 +576,38 @@ export default class CSSComputedStyle {
 							const name = rule.name;
 							const rawVal = rule.value.trim();
 							const important = rule.important;
-							const parsedValue =
+							let parsedValue =
 								hasVariables || rawVal.indexOf('var(') !== -1
 									? rawVal.indexOf('var(') !== -1
 										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {}, name)
 										: rawVal
 									: rawVal;
 
-							if (
-								parsedValue &&
-								parsedValue !== 'inherit' &&
-								(!propertyManager.get(name)?.important || important)
-							) {
+							if (parsedValue === 'inherit') {
+								if (propertyManager.get(name)?.important && !important) {
+									continue;
+								}
+								const inheritValue = getInheritValue(parentInherited, name);
+								// "inherit" overrides any earlier declaration, also when the parent has no value to inherit.
+								if (!inheritValue) {
+									propertyManager.remove(name);
+									if (!isLast && dstInherited !== null) {
+										if (inheritedShared) {
+											dstInherited = Object.assign({}, dstInherited);
+											inheritedShared = false;
+										}
+										for (const key in dstInherited) {
+											if (!dstProps[key]) {
+												delete dstInherited[key];
+											}
+										}
+									}
+									continue;
+								}
+								parsedValue = inheritValue;
+							}
+
+							if (parsedValue && (!propertyManager.get(name)?.important || important)) {
 								const affectedKeys = propertyManager.set(name, parsedValue, important);
 
 								if (renderMeasurements && affectedKeys.length > 0) {
@@ -855,6 +909,7 @@ export default class CSSComputedStyle {
 				}
 
 				const parsedChunks: IParsedDeclarations[] = [];
+				let parentInherited: { [k: string]: { value: string; important: boolean } } | null = null;
 
 				// 1. Default element CSS
 				const defaultCSS = (<any>CSSComputedStyleElementDefault)[el[PropertySymbol.tagName]!];
@@ -904,6 +959,10 @@ export default class CSSComputedStyle {
 
 				// Pass 1: Collect CSS variables across all chunks (matching original full-text variable scope)
 				for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {
+					if (parsedChunks[c].hasInherit && parentInherited === null) {
+						// The parent's inherited properties, before this element's declarations change them.
+						parentInherited = Object.assign({}, dstInherited);
+					}
 					if (parsedChunks[c].hasVariables) {
 						const vars = parsedChunks[c].variables;
 						for (const varName in vars) {
@@ -938,18 +997,35 @@ export default class CSSComputedStyle {
 						const name = rule.name;
 						const rawVal = rule.value.trim();
 						const important = rule.important;
-						const parsedValue =
+						let parsedValue =
 							hasVariables || rawVal.indexOf('var(') !== -1
 								? rawVal.indexOf('var(') !== -1
 									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables, name)
 									: rawVal
 								: rawVal;
 
-						if (
-							parsedValue &&
-							parsedValue !== 'inherit' &&
-							(!propertyManager.get(name)?.important || important)
-						) {
+						if (parsedValue === 'inherit') {
+							if (propertyManager.get(name)?.important && !important) {
+								continue;
+							}
+							// Without a snapshot ("inherit" came from a variable), fall back to the current inherited properties.
+							const inheritValue = getInheritValue(parentInherited || dstInherited, name);
+							// "inherit" overrides any earlier declaration, also when the parent has no value to inherit.
+							if (!inheritValue) {
+								propertyManager.remove(name);
+								if (!isLast) {
+									for (const key in dstInherited) {
+										if (!dstProps[key]) {
+											delete dstInherited[key];
+										}
+									}
+								}
+								continue;
+							}
+							parsedValue = inheritValue;
+						}
+
+						if (parsedValue && (!propertyManager.get(name)?.important || important)) {
 							const affectedKeys = propertyManager.set(name, parsedValue, important);
 
 							if (renderMeasurements && affectedKeys.length > 0) {
