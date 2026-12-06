@@ -54,6 +54,7 @@ import MessageEvent from '../event/events/MessageEvent.js';
 import MouseEvent from '../event/events/MouseEvent.js';
 import PointerEvent from '../event/events/PointerEvent.js';
 import ProgressEvent from '../event/events/ProgressEvent.js';
+import PromiseRejectionEvent from '../event/events/PromiseRejectionEvent.js';
 import StorageEvent from '../event/events/StorageEvent.js';
 import SubmitEvent from '../event/events/SubmitEvent.js';
 import TouchEvent from '../event/events/TouchEvent.js';
@@ -587,6 +588,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly StorageEvent: typeof StorageEvent;
 	public declare readonly SubmitEvent: typeof SubmitEvent;
 	public declare readonly ProgressEvent: typeof ProgressEvent;
+	public declare readonly PromiseRejectionEvent: typeof PromiseRejectionEvent;
 	public declare readonly MediaQueryListEvent: typeof MediaQueryListEvent;
 	public declare readonly HashChangeEvent: typeof HashChangeEvent;
 	public declare readonly ClipboardEvent: typeof ClipboardEvent;
@@ -3399,6 +3401,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		StorageEvent,
 		SubmitEvent,
 		ProgressEvent,
+		PromiseRejectionEvent,
 		MediaQueryListEvent,
 		HashChangeEvent,
 		ClipboardEvent,
