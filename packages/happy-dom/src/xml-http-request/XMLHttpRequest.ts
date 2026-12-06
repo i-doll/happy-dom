@@ -545,8 +545,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const fetch = new Fetch({
 			browserFrame: browserFrame,
 			window: window,
-			url: request.url,
-			init: request,
+			url: request,
 			onRequestProgress: reportsUploadProgress
 				? (transmitted: number) => {
 						if (!isCurrent() || this.#uploadComplete) {
@@ -695,8 +694,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const fetch = new SyncFetch({
 			browserFrame,
 			window: window,
-			url: this.#request!.url,
-			init: this.#request!
+			url: this.#request!
 		});
 
 		try {
