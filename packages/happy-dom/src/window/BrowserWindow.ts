@@ -900,7 +900,12 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	#outerWidth: number | null = null;
 	#outerHeight: number | null = null;
 	#devicePixelRatio: number | null = null;
-	#zeroDelayTimeout: { timeouts: Array<Timeout> | null } = { timeouts: null };
+	public [PropertySymbol.zeroDelayTimeout]: {
+		timeouts: Array<Timeout> | null;
+		timer?: NodeJS.Timeout;
+	} = {
+		timeouts: null
+	};
 	#animationFrameCallbacks: Map<number, (timestamp: number) => void> = new Map();
 	#animationFrameHandle: number = 0;
 	#animationFrameImmediate: NodeJS.Immediate | null = null;
@@ -2553,7 +2558,16 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		// Grouping timeouts will also improve the performance of the async task manager.
 		// It also makes the async task manager more stable as many timeouts may cause waitUntilComplete() to be resolved too early.
 		if (!delay) {
-			const zeroDelayTimeout = this.#zeroDelayTimeout;
+			const zeroDelayTimeout = this[PropertySymbol.zeroDelayTimeout];
+
+			// A batch whose backing timer was cancelled from the outside (e.g. by happyDOM.abort() or a test runner switching off fake timers) can never flush, so a new batch is started for later zero-delay timeouts.
+			if (
+				zeroDelayTimeout.timeouts &&
+				zeroDelayTimeout.timer &&
+				(<{ _destroyed?: boolean }>(<unknown>zeroDelayTimeout.timer))._destroyed === true
+			) {
+				zeroDelayTimeout.timeouts = null;
+			}
 
 			if (!zeroDelayTimeout.timeouts) {
 				const useTryCatch =
@@ -2564,7 +2578,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 				const id = TIMER.setTimeout(() => {
 					// We need to call endTimer() before the callback as the callback might throw an error.
 					this.#browserFrame[PropertySymbol.asyncTaskManager].endTimer(id);
-					const timeouts = zeroDelayTimeout.timeouts!;
+					const timeouts = zeroDelayTimeout.timeouts ?? [];
 					zeroDelayTimeout.timeouts = null;
 					for (const timeout of timeouts) {
 						if (useTryCatch) {
@@ -2584,6 +2598,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 				}, 0);
 
 				zeroDelayTimeout.timeouts = [];
+				zeroDelayTimeout.timer = id;
 				this.#browserFrame[PropertySymbol.asyncTaskManager].startTimer(id);
 			}
 
@@ -2632,7 +2647,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	 */
 	public clearTimeout(id: NodeJS.Timeout): void {
 		if (id && id instanceof Timeout) {
-			const zeroDelayTimeout = this.#zeroDelayTimeout;
+			const zeroDelayTimeout = this[PropertySymbol.zeroDelayTimeout];
 			if (!zeroDelayTimeout.timeouts) {
 				return;
 			}
