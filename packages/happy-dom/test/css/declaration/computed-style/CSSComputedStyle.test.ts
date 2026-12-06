@@ -134,6 +134,74 @@ describe('CSSComputedStyle', () => {
 			expect(propertyManager.get('width')).toBe(null);
 		});
 
+		it('Does not hang on cyclic CSS variable references.', () => {
+			document.documentElement.style.setProperty('--a', 'var(--b)');
+			document.documentElement.style.setProperty('--b', 'var(--a)');
+
+			const computedStyle = window.getComputedStyle(document.documentElement);
+
+			expect(computedStyle.getPropertyValue('--a')).toBe('');
+		});
+
+		it('Does not hang on cyclic CSS variable references with fallback values.', () => {
+			document.documentElement.style.setProperty('--a', 'var(--b, red)');
+			document.documentElement.style.setProperty('--b', 'var(--a, blue)');
+
+			const computedStyle = window.getComputedStyle(document.documentElement);
+
+			expect(computedStyle.getPropertyValue('--a')).toBe('');
+		});
+
+		it('Uses the fallback value of a property referencing a CSS variable in a cycle.', () => {
+			document.body.appendChild(element);
+			element.setAttribute(
+				'style',
+				`--a: var(--b, red); --b: var(--a, blue); background-color: var(--a, green);`
+			);
+
+			const computedStyle = new CSSComputedStyle(element);
+			const propertyManager = computedStyle.getComputedStyle();
+
+			expect(propertyManager.get('background-color')?.value).toBe('green');
+			expect(propertyManager.get('--a')).toBeNull();
+		});
+
+		it('Parses a CSS variable used multiple times in the value of another CSS variable.', () => {
+			document.documentElement.style.setProperty('--zero', '0px');
+			document.documentElement.style.setProperty(
+				'--position',
+				'var(--zero) var(--zero) var(--zero) var(--zero)'
+			);
+
+			const computedStyle = window.getComputedStyle(document.documentElement);
+
+			expect(computedStyle.getPropertyValue('--position')).toBe('0px 0px 0px 0px');
+		});
+
+		it('Parses CSS variables referencing the same CSS variable.', () => {
+			document.documentElement.style.setProperty('--zero', '0px');
+			document.documentElement.style.setProperty('--top', 'var(--zero)');
+			document.documentElement.style.setProperty('--left', 'var(--zero)');
+			document.documentElement.style.setProperty('--position', 'var(--top) var(--left)');
+
+			const computedStyle = window.getComputedStyle(document.documentElement);
+
+			expect(computedStyle.getPropertyValue('--position')).toBe('0px 0px');
+		});
+
+		it('Parses a CSS variable used multiple times in a property value.', () => {
+			document.body.appendChild(element);
+			element.setAttribute(
+				'style',
+				`--color: 128; background-color: rgb(var(--color) var(--color) var(--color) / 1);`
+			);
+
+			const computedStyle = new CSSComputedStyle(element);
+			const propertyManager = computedStyle.getComputedStyle();
+
+			expect(propertyManager.get('background-color')?.value).toBe('rgb(128 128 128 / 1)');
+		});
+
 		it('Handles nested computed-style lookup triggered by em/rem media queries.', () => {
 			const style = document.createElement('style');
 			style.textContent = '@media (min-width: 1em) { div { color: red; } }';

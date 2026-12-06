@@ -545,7 +545,7 @@ export default class CSSComputedStyle {
 							const parsedValue =
 								hasVariables || rawVal.indexOf('var(') !== -1
 									? rawVal.indexOf('var(') !== -1
-										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {})
+										? CSSVariableFormatter.resolveVariables(rawVal, cssVariables || {}, name)
 										: rawVal
 									: rawVal;
 
@@ -941,7 +941,7 @@ export default class CSSComputedStyle {
 						const parsedValue =
 							hasVariables || rawVal.indexOf('var(') !== -1
 								? rawVal.indexOf('var(') !== -1
-									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables)
+									? CSSVariableFormatter.resolveVariables(rawVal, cssVariables, name)
 									: rawVal
 								: rawVal;
 
