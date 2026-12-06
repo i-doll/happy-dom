@@ -166,6 +166,24 @@ export default class SelectorItem {
 	}
 
 	/**
+	 * Returns "true" if the selector only consists of ":host" or ":host-context()".
+	 *
+	 * A shadow host is featureless inside its shadow tree, so only those can match it.
+	 *
+	 * @returns "true" if it is a host selector.
+	 */
+	private isHostSelector(): boolean {
+		return (
+			!this.tagName &&
+			!this.id &&
+			!this.classNames &&
+			!this.attributes &&
+			!!this.pseudos &&
+			this.pseudos.every((pseudo) => pseudo.name === 'host' || pseudo.name === 'host-context')
+		);
+	}
+
+	/**
 	 * Zero-allocation selector match returning priority weight, or -1 if it does not match.
 	 *
 	 * @param scope Scope.
@@ -183,6 +201,9 @@ export default class SelectorItem {
 		}
 
 		if (element[PropertySymbol.nodeType] === NodeTypeEnum.documentFragmentNode) {
+			if (!this.isHostSelector()) {
+				return -1;
+			}
 			element = (<ShadowRoot>element)[PropertySymbol.host]!;
 			if (!element) {
 				return -1;
