@@ -600,7 +600,8 @@ export default class HTMLFormElement extends HTMLElement {
 		const action = submitter?.hasAttribute('formaction')
 			? submitter?.formAction || this.action
 			: this.action;
-		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
+		const window = this[PropertySymbol.window];
+		const browserFrame = new WindowBrowserContext(window).getBrowserFrame();
 
 		if (!browserFrame) {
 			return;
@@ -613,7 +614,8 @@ export default class HTMLFormElement extends HTMLElement {
 			return;
 		}
 
-		const formData = new this[PropertySymbol.window].FormData(this, submitter);
+		const formData = new window.FormData(this, submitter);
+		const windowClass = <typeof BrowserWindow>window.constructor;
 		let targetFrame: IBrowserFrame;
 
 		switch (submitter?.formTarget || this.target) {
@@ -645,9 +647,7 @@ export default class HTMLFormElement extends HTMLElement {
 			}
 
 			BrowserFrameNavigator.navigate({
-				windowClass: <typeof BrowserWindow>(
-					this[PropertySymbol.ownerDocument][PropertySymbol.defaultView]?.constructor
-				),
+				windowClass,
 				frame: targetFrame,
 				url: url.href,
 				goToOptions: {
@@ -659,9 +659,7 @@ export default class HTMLFormElement extends HTMLElement {
 		}
 
 		BrowserFrameNavigator.navigate({
-			windowClass: <typeof BrowserWindow>(
-				this[PropertySymbol.ownerDocument][PropertySymbol.defaultView]?.constructor
-			),
+			windowClass,
 			frame: targetFrame,
 			method: method,
 			url: action,
