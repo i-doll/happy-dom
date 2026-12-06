@@ -29,6 +29,21 @@ const GLOBAL_SELECTOR_CACHE: Map<string, Array<Array<SelectorItem>>> = new Map()
 const MAX_GLOBAL_SELECTOR_CACHE_SIZE = 4096;
 
 /**
+ * Namespace-aware tag name comparison matching SelectorItem.matchWeight().
+ *
+ * @param element Element to test.
+ * @param tagName Uppercased selector tag name.
+ * @returns True if element matches tagName.
+ */
+function matchesTagName(element: Element, tagName: string): boolean {
+	const elTag = element[PropertySymbol.tagName]!;
+	return (
+		elTag === tagName ||
+		(element[PropertySymbol.namespaceURI] !== NamespaceURI.html && elTag.toUpperCase() === tagName)
+	);
+}
+
+/**
  * Utility for query selection in an HTML element.
  *
  * @class QuerySelector
@@ -261,7 +276,9 @@ export default class QuerySelector {
 					selectorItems[1].id === null &&
 					selectorItems[1].attributes === null &&
 					selectorItems[1].classNames === null &&
-					selectorItems[1].pseudos === null
+					selectorItems[1].pseudos === null &&
+					!selectorItems[0].isPseudoElement &&
+					!selectorItems[1].isPseudoElement
 				) {
 					// Fast parent-first path for selective parent > simple child (e.g. tr[data-id="5"] > td)
 					if (rootElement && selectorItems[0].matchWeight(scope, rootElement) !== -1) {
@@ -904,6 +921,9 @@ export default class QuerySelector {
 		selectorItem: SelectorItem,
 		results: Element[]
 	): void {
+		if (selectorItem.isPseudoElement) {
+			return;
+		}
 		const tagName = selectorItem.tagName;
 		const id = selectorItem.id;
 		const classNames = selectorItem.classNames;
@@ -1372,6 +1392,9 @@ export default class QuerySelector {
 		children: Element[],
 		selectorItem: SelectorItem
 	): Element | null {
+		if (selectorItem.isPseudoElement) {
+			return null;
+		}
 		if (
 			selectorItem.id === null &&
 			selectorItem.attributes === null &&
@@ -1461,6 +1484,9 @@ export default class QuerySelector {
 		childSelector: SelectorItem,
 		results: Element[]
 	): void {
+		if (parentSelector.isPseudoElement || childSelector.isPseudoElement) {
+			return;
+		}
 		const parentTag = parentSelector.tagName;
 		const childTag = childSelector.tagName;
 
@@ -1481,7 +1507,7 @@ export default class QuerySelector {
 				parentTag,
 				attrName,
 				attrVal,
-				childTag!,
+				childTag,
 				results
 			);
 			return;
@@ -1494,21 +1520,19 @@ export default class QuerySelector {
 				continue;
 			}
 			const parentMatched =
-				(parentTag === null || parentTag === '*' || child[PropertySymbol.tagName] === parentTag) &&
+				(parentTag === null || parentTag === '*' || matchesTagName(child, parentTag)) &&
 				parentSelector.matchWeight(scope, child) !== -1;
 
 			if (parentMatched) {
 				for (let j = 0, gMax = grandChildren.length; j < gMax; j++) {
 					const gc = grandChildren[j];
-					if (childTag === '*' || gc[PropertySymbol.tagName] === childTag) {
+					if (childTag === null || childTag === '*' || matchesTagName(gc, childTag)) {
 						results.push(gc);
 					}
 					const ggc = gc[PropertySymbol.elementArray];
 					if (ggc.length > 0) {
 						if (
-							(parentTag === null ||
-								parentTag === '*' ||
-								gc[PropertySymbol.tagName] === parentTag) &&
+							(parentTag === null || parentTag === '*' || matchesTagName(gc, parentTag)) &&
 							parentSelector.matchWeight(scope, gc) !== -1
 						) {
 							this.collectChildCombinatorFromMatchedParent(
@@ -1555,7 +1579,7 @@ export default class QuerySelector {
 		parentTag: string | null,
 		attrName: string,
 		attrVal: string | null,
-		childTag: string,
+		childTag: string | null,
 		results: Element[]
 	): void {
 		for (let i = 0, max = children.length; i < max; i++) {
@@ -1565,7 +1589,7 @@ export default class QuerySelector {
 				continue;
 			}
 			let parentMatched = false;
-			if (parentTag === null || parentTag === '*' || child[PropertySymbol.tagName] === parentTag) {
+			if (parentTag === null || parentTag === '*' || matchesTagName(child, parentTag)) {
 				const attrs = child[PropertySymbol.attributesMap];
 				if (attrs !== null) {
 					const items = attrs[PropertySymbol.attrItems];
@@ -1587,7 +1611,7 @@ export default class QuerySelector {
 			if (parentMatched) {
 				for (let j = 0, gMax = grandChildren.length; j < gMax; j++) {
 					const gc = grandChildren[j];
-					if (childTag === '*' || gc[PropertySymbol.tagName] === childTag) {
+					if (childTag === null || childTag === '*' || matchesTagName(gc, childTag)) {
 						results.push(gc);
 					}
 					if (gc[PropertySymbol.elementArray].length > 0) {
@@ -1629,17 +1653,20 @@ export default class QuerySelector {
 		childSelector: SelectorItem,
 		results: Element[]
 	): void {
+		if (childSelector.isPseudoElement) {
+			return;
+		}
 		const parentTag = parentSelector.tagName;
 		const childTag = childSelector.tagName;
 		for (let j = 0, gMax = grandChildren.length; j < gMax; j++) {
 			const gc = grandChildren[j];
-			if (childTag === '*' || gc[PropertySymbol.tagName] === childTag) {
+			if (childTag === null || childTag === '*' || matchesTagName(gc, childTag)) {
 				results.push(gc);
 			}
 			const ggc = gc[PropertySymbol.elementArray];
 			if (ggc.length > 0) {
 				if (
-					(parentTag === null || parentTag === '*' || gc[PropertySymbol.tagName] === parentTag) &&
+					(parentTag === null || parentTag === '*' || matchesTagName(gc, parentTag)) &&
 					parentSelector.matchWeight(scope, gc) !== -1
 				) {
 					this.collectChildCombinatorFromMatchedParent(
@@ -1675,6 +1702,9 @@ export default class QuerySelector {
 		ancestorSelector: SelectorItem,
 		descendantSelector: SelectorItem
 	): Element | null {
+		if (ancestorSelector.isPseudoElement || descendantSelector.isPseudoElement) {
+			return null;
+		}
 		const ancTag = ancestorSelector.tagName;
 		// Specialized fast path for `[attr="val"] descendant` (e.g. `[data-id="5"] .btn-primary`)
 		if (
@@ -1702,7 +1732,7 @@ export default class QuerySelector {
 				continue;
 			}
 			if (
-				(ancTag === null || ancTag === '*' || child[PropertySymbol.tagName] === ancTag) &&
+				(ancTag === null || ancTag === '*' || matchesTagName(child, ancTag)) &&
 				ancestorSelector.matchWeight(scope, child) !== -1
 			) {
 				const found = this.findFirstSimple(scope, grandChildren, descendantSelector);
@@ -1748,7 +1778,7 @@ export default class QuerySelector {
 				continue;
 			}
 			let matched = false;
-			if (ancTag === null || ancTag === '*' || child[PropertySymbol.tagName] === ancTag) {
+			if (ancTag === null || ancTag === '*' || matchesTagName(child, ancTag)) {
 				const attrs = child[PropertySymbol.attributesMap];
 				if (attrs !== null) {
 					const items = attrs[PropertySymbol.attrItems];

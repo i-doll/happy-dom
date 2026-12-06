@@ -2530,5 +2530,34 @@ describe('QuerySelector', () => {
 
 			expect(child.matches('.outer .active > div')).toBe(true);
 		});
+
+		it('Excludes pseudo-elements from specialized querySelectorAll and querySelector fast paths', () => {
+			document.body.innerHTML = '<div class="x y" data-a="1"><span class="x">hello</span></div>';
+
+			expect(document.querySelectorAll('div::before').length).toBe(0);
+			expect(document.querySelectorAll('*::after').length).toBe(0);
+			expect(document.querySelectorAll('.x::before').length).toBe(0);
+			expect(document.querySelectorAll('.x.y::before').length).toBe(0);
+			expect(document.querySelectorAll('[data-a="1"]::after').length).toBe(0);
+			expect(document.querySelectorAll('.x > span::before').length).toBe(0);
+			expect(document.querySelectorAll('div[data-a="1"] > span::after').length).toBe(0);
+			expect(document.querySelectorAll('div[data-a="1"]::before > span').length).toBe(0);
+			expect(document.querySelector('.x::before')).toBe(null);
+			expect(document.querySelector('[data-a="1"] .x::before')).toBe(null);
+			expect(document.querySelector('[data-a="1"]::before .x')).toBe(null);
+		});
+
+		it('Matches SVG tag names in child-combinator and descendant fast paths', () => {
+			document.body.innerHTML =
+				'<svg data-svg="1"><g class="x" data-g="1"><rect class="r"></rect></g></svg>';
+			const rect = document.querySelector('rect');
+
+			expect(rect).not.toBe(null);
+			expect(Array.from(document.querySelectorAll('.x > rect'))).toEqual([rect]);
+			expect(Array.from(document.querySelectorAll('g.x > rect'))).toEqual([rect]);
+			expect(Array.from(document.querySelectorAll('g[data-g="1"] > rect'))).toEqual([rect]);
+			expect(document.querySelector('g[data-g="1"] .r')).toBe(rect);
+			expect(document.querySelector('svg[data-svg="1"] rect')).toBe(rect);
+		});
 	});
 });

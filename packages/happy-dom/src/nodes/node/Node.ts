@@ -880,7 +880,7 @@ export default class Node extends EventTarget {
 					parentConnected &&
 					!node[PropertySymbol.isConnected] &&
 					!(<any>node)[PropertySymbol.shadowRoot] &&
-					this[PropertySymbol.window].customElements[PropertySymbol.registry].size === 0
+					this[PropertySymbol.window].customElements?.[PropertySymbol.registry]?.size === 0
 				) {
 					const win = this[PropertySymbol.window];
 					const htmlElementCtor = win.HTMLElement;
@@ -1616,7 +1616,7 @@ export default class Node extends EventTarget {
 				if (
 					wasConnected &&
 					!hasSelfSpecial &&
-					this[PropertySymbol.window].customElements[PropertySymbol.registry].size === 0
+					this[PropertySymbol.window].customElements?.[PropertySymbol.registry]?.size === 0
 				) {
 					const ownerDoc = this[PropertySymbol.ownerDocument];
 					const win = this[PropertySymbol.window];
