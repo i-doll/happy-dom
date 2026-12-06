@@ -205,6 +205,36 @@ function fastDisconnectSubtree(
 }
 
 /**
+ * Clears the computed style cache of the following element siblings and their descendants.
+ *
+ * @param element Element.
+ */
+function clearComputedStyleCacheOfFollowingSiblings(element: Element): void {
+	const siblings = element[PropertySymbol.parentNode]![PropertySymbol.elementArray];
+	const index = siblings.indexOf(element);
+
+	if (index === -1) {
+		return;
+	}
+
+	for (let i = index + 1, max = siblings.length; i < max; i++) {
+		const sibling = siblings[i];
+		const csCache = sibling[PropertySymbol.computedStyleCache];
+		if (csCache !== null) {
+			csCache.result = null;
+			sibling[PropertySymbol.computedStyleCache] = null;
+		}
+		const affectsCache = sibling[PropertySymbol.affectsCacheList];
+		if (affectsCache !== null && affectsCache.length) {
+			for (let j = 0, jMax = affectsCache.length; j < jMax; j++) {
+				affectsCache[j].result = null;
+			}
+			affectsCache.length = 0;
+		}
+	}
+}
+
+/**
  * Node.
  */
 export default class Node extends EventTarget {
@@ -1488,6 +1518,18 @@ export default class Node extends EventTarget {
 				affectsCache[i].result = null;
 			}
 			affectsCache.length = 0;
+		}
+
+		// Selectors with a sibling combinator ("+" or "~") make the computed style of an element depend on its previous siblings.
+		if (
+			isConnected &&
+			this[PropertySymbol.nodeType] === NodeTypeEnum.elementNode &&
+			this[PropertySymbol.parentNode] !== null &&
+			this[PropertySymbol.ownerDocument][PropertySymbol.computedStyleDependsOnSiblings]
+		) {
+			clearComputedStyleCacheOfFollowingSiblings(
+				<Element>(<unknown>(this[PropertySymbol.proxy] || this))
+			);
 		}
 	}
 

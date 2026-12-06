@@ -179,6 +179,7 @@ export const affectsCache = Symbol('affectsCache');
 export const forms = Symbol('forms');
 export const links = Symbol('links');
 export const affectsComputedStyleCache = Symbol('affectsComputedStyleCache');
+export const computedStyleDependsOnSiblings = Symbol('computedStyleDependsOnSiblings');
 export const query = Symbol('query');
 export const computedStyle = Symbol('computedStyle');
 export const getFormControlItems = Symbol('getFormControlItems');

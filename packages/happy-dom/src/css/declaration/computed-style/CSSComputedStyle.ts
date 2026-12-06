@@ -63,6 +63,7 @@ interface IStyleSheetRuleIndex {
 	byTag: Map<string, IIndexedStyleEntry[]>;
 	universal: IIndexedStyleEntry[];
 	conditionalRules: Array<{ rule: CSSRule; order: number }>;
+	hasSiblingSelectors: boolean;
 }
 
 type IMatchedRule = {
@@ -82,6 +83,18 @@ type IStyleAndElement = {
  * Prepended to the default element CSS, as the initial value of "display" is "inline".
  */
 const INITIAL_DISPLAY_CSS = 'display: inline;';
+
+/**
+ * Returns "true" if a selector may contain a sibling combinator ("+" or "~"), which makes the computed style depend on previous siblings.
+ *
+ * Other uses of the characters (e.g. ":nth-child(2n+1)") only cause unnecessary cache invalidation.
+ *
+ * @param selectorText Selector text.
+ * @returns "true" if the selector may contain a sibling combinator.
+ */
+function hasSiblingCombinator(selectorText: string): boolean {
+	return selectorText.indexOf('+') !== -1 || selectorText.indexOf('~') !== -1;
+}
 
 const DEFAULT_CSS_PARSED_CACHE: Map<string, IParsedDeclarations> = new Map();
 
@@ -1277,6 +1290,7 @@ export default class CSSComputedStyle {
 		const byTag: Map<string, IIndexedStyleEntry[]> = new Map();
 		const universal: IIndexedStyleEntry[] = [];
 		const conditionalRules: Array<{ rule: CSSRule; order: number }> = [];
+		let hasSiblingSelectors = false;
 		const window = this.element[PropertySymbol.window];
 		const scope = this.element[PropertySymbol.ownerDocument].documentElement || this.element;
 
@@ -1287,6 +1301,9 @@ export default class CSSComputedStyle {
 				const selectorText = styleRule[PropertySymbol.selectorText];
 				if (!selectorText) {
 					continue;
+				}
+				if (!hasSiblingSelectors && hasSiblingCombinator(selectorText)) {
+					hasSiblingSelectors = true;
 				}
 				const groups = QuerySelector.getSelectorGroups({
 					window,
@@ -1378,7 +1395,8 @@ export default class CSSComputedStyle {
 			byClass,
 			byTag,
 			universal,
-			conditionalRules
+			conditionalRules,
+			hasSiblingSelectors
 		};
 		styleSheet[PropertySymbol.ruleIndex] = index;
 		return index;
@@ -1400,6 +1418,11 @@ export default class CSSComputedStyle {
 		orderOffset: number
 	): number {
 		const index = this.getOrBuildRuleIndex(styleSheet);
+
+		if (index.hasSiblingSelectors) {
+			this.element[PropertySymbol.ownerDocument][PropertySymbol.computedStyleDependsOnSiblings] =
+				true;
+		}
 
 		for (let e = 0, eMax = elements.length; e < eMax; e++) {
 			const item = elements[e];
@@ -1559,6 +1582,11 @@ export default class CSSComputedStyle {
 				const selectorText: string = styleRule[PropertySymbol.selectorText];
 				const ruleOrder = orderBase + ++orderCounter.value * 1e-6;
 				if (selectorText) {
+					if (hasSiblingCombinator(selectorText)) {
+						this.element[PropertySymbol.ownerDocument][
+							PropertySymbol.computedStyleDependsOnSiblings
+						] = true;
+					}
 					for (let e = 0, eMax = options.elements.length; e < eMax; e++) {
 						const element = options.elements[e];
 						const match = QuerySelector.matches(<Element>element.element, selectorText, {
