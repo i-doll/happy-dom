@@ -193,6 +193,7 @@ import type XMLDocument from '../nodes/xml-document/XMLDocument.js';
 import type PermissionStatus from '../permissions/PermissionStatus.js';
 import Permissions from '../permissions/Permissions.js';
 import type Range from '../range/Range.js';
+import StaticRange from '../range/StaticRange.js';
 import ResizeObserver from '../resize-observer/ResizeObserver.js';
 import Screen from '../screen/Screen.js';
 import ScreenDetails from '../screen/ScreenDetails.js';
@@ -733,6 +734,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly XMLSerializer: typeof XMLSerializer;
 	public declare readonly ClipboardItem: typeof ClipboardItem;
 	public declare readonly Selection: typeof Selection;
+	public declare readonly StaticRange: typeof StaticRange;
 	public declare readonly CSSUnitValue: typeof CSSUnitValue;
 	public declare readonly SVGAngle: typeof SVGAngle;
 	public declare readonly SVGAnimatedAngle: typeof SVGAnimatedAngle;
@@ -3510,6 +3512,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		XMLSerializer,
 		ClipboardItem,
 		Selection,
+		StaticRange,
 		CSSUnitValue,
 		SVGAngle,
 		SVGAnimatedAngle,
