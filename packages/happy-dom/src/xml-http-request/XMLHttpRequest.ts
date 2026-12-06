@@ -66,6 +66,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	#accumulatedData: Buffer = Buffer.from([]);
 	#readyState: XMLHttpRequestReadyStateEnum = XMLHttpRequestReadyStateEnum.unsent;
 	#overriddenMimeType: string | null = null;
+	#uploadComplete = true;
+	#uploadListener = false;
+	#uploadTransmitted = 0;
 
 	/**
 	 * Constructor.
@@ -280,6 +283,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		this.#response = null;
 		this.#responseBody = null;
 		this.#accumulatedData = Buffer.from([]);
+		this.#uploadComplete = true;
+		this.#uploadListener = false;
+		this.#uploadTransmitted = 0;
 		this.#abortController = new window.AbortController();
 		this.#request = new window.Request(url, {
 			method,
@@ -365,6 +371,10 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			);
 		}
 
+		if (this.#request!.method === 'GET' || this.#request!.method === 'HEAD') {
+			body = undefined;
+		}
+
 		// When body is a Document, serialize it to a string.
 		if (
 			typeof body === 'object' &&
@@ -432,7 +442,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const isCurrent = (): boolean => this.#abortController === abortController;
 		let request = this.#request!;
 
-		if (body) {
+		if (body !== undefined && body !== null) {
 			request = new window.Request(request.url, {
 				method: request.method,
 				headers: request.headers,
@@ -442,6 +452,12 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			});
 			this.#request = request;
 		}
+
+		const requestBodyLength = request[PropertySymbol.contentLength] ?? 0;
+
+		// The upload listener flag is captured here, as listeners registered after send() must not be notified.
+		this.#uploadComplete = request[PropertySymbol.body] === null;
+		this.#uploadListener = this.#hasUploadListeners();
 
 		const asyncTaskManager = browserFrame[PropertySymbol.asyncTaskManager];
 		const taskID = asyncTaskManager.startTask(() => abortController.abort());
@@ -481,8 +497,25 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		this.#dispatchEvent(new Event('readystatechange'));
 		this.#dispatchEvent(new ProgressEvent('loadstart'));
 
-		if (!isCurrent()) {
+		if (!isCurrent() || this.#aborted) {
 			return;
+		}
+
+		const reportsUploadProgress = !this.#uploadComplete && this.#uploadListener;
+
+		if (reportsUploadProgress) {
+			this.#dispatchEvent(
+				new ProgressEvent('loadstart', {
+					lengthComputable: requestBodyLength !== 0,
+					loaded: 0,
+					total: requestBodyLength
+				}),
+				this.upload
+			);
+
+			if (!isCurrent() || this.#aborted) {
+				return;
+			}
 		}
 
 		const onError = (error: Error): void => {
@@ -513,7 +546,30 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			browserFrame: browserFrame,
 			window: window,
 			url: request.url,
-			init: request
+			init: request,
+			onRequestProgress: reportsUploadProgress
+				? (transmitted: number) => {
+						if (!isCurrent() || this.#uploadComplete) {
+							return;
+						}
+						this.#uploadTransmitted = transmitted;
+						this.#dispatchEvent(
+							new ProgressEvent('progress', {
+								lengthComputable: requestBodyLength !== 0,
+								loaded: transmitted,
+								total: requestBodyLength
+							}),
+							this.upload
+						);
+					}
+				: undefined,
+			onRequestEnd: reportsUploadProgress
+				? (transmitted: number) => {
+						if (isCurrent()) {
+							this.#dispatchUploadComplete(requestBodyLength, transmitted);
+						}
+					}
+				: undefined
 		});
 
 		let response: Response;
@@ -524,7 +580,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			return;
 		}
 
-		if (!isCurrent()) {
+		if (!isCurrent() || this.#aborted) {
 			return;
 		}
 
@@ -704,8 +760,74 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		this.#accumulatedData = Buffer.from([]);
 
 		this.#dispatchEvent(new Event('readystatechange'));
+
+		if (!this.#uploadComplete) {
+			this.#uploadComplete = true;
+			if (this.#uploadListener) {
+				this.#dispatchEvent(new ProgressEvent(event.type), this.upload);
+				this.#dispatchEvent(new ProgressEvent('loadend'), this.upload);
+			}
+		}
+
 		this.#dispatchEvent(event);
 		this.#dispatchEvent(new ProgressEvent('loadend'));
+	}
+
+	/**
+	 * Returns "true" if the upload object had any event listener registered when send() was called.
+	 *
+	 * @returns "true" if the upload object has listeners.
+	 */
+	#hasUploadListeners(): boolean {
+		for (const listener of this.upload[PropertySymbol.propertyEventListeners].values()) {
+			if (listener) {
+				return true;
+			}
+		}
+		const listeners = this.upload[PropertySymbol.listenersMap];
+		if (listeners) {
+			for (const list of listeners.bubbling.values()) {
+				if (list.length > 0) {
+					return true;
+				}
+			}
+			for (const list of listeners.capturing.values()) {
+				if (list.length > 0) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Dispatches the events indicating that the request body has been fully transmitted.
+	 *
+	 * @param requestBodyLength Length of the request body.
+	 * @param transmitted Number of transmitted bytes.
+	 */
+	#dispatchUploadComplete(requestBodyLength: number, transmitted: number): void {
+		if (this.#uploadComplete) {
+			return;
+		}
+
+		this.#uploadComplete = true;
+
+		if (!this.#uploadListener) {
+			return;
+		}
+
+		this.#uploadTransmitted = transmitted;
+
+		const eventInit = {
+			lengthComputable: requestBodyLength !== 0,
+			loaded: this.#uploadTransmitted,
+			total: requestBodyLength
+		};
+
+		this.#dispatchEvent(new ProgressEvent('progress', eventInit), this.upload);
+		this.#dispatchEvent(new ProgressEvent('load', eventInit), this.upload);
+		this.#dispatchEvent(new ProgressEvent('loadend', eventInit), this.upload);
 	}
 
 	/**
@@ -714,8 +836,9 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	 * This is necessary to prevent errors from setting XMLHttpRequest in an invalid state.
 	 *
 	 * @param event Event.
+	 * @param [target] Target to dispatch the event at. Defaults to the XMLHttpRequest object.
 	 */
-	#dispatchEvent(event: Event): void {
+	#dispatchEvent(event: Event, target: XMLHttpRequestEventTarget = this): void {
 		const browserFrame = new WindowBrowserContext(this[PropertySymbol.window]).getBrowserFrame();
 		if (!browserFrame?.page?.context?.browser?.settings?.errorCapture) {
 			return;
@@ -723,7 +846,7 @@ export default class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		const settings = browserFrame.page.context.browser.settings;
 		const errorCapture = settings.errorCapture;
 		settings.errorCapture = BrowserErrorCaptureEnum.tryAndCatch;
-		this.dispatchEvent(event);
+		target.dispatchEvent(event);
 		settings.errorCapture = errorCapture;
 	}
 }
