@@ -5,7 +5,7 @@ import QuerySelectorHTML from './data/QuerySelectorHTML.js';
 import QuerySelectorNthChildHTML from './data/QuerySelectorNthChildHTML.js';
 import type HTMLInputElement from '../../src/nodes/html-input-element/HTMLInputElement.js';
 import type HTMLOptionElement from '../../src/nodes/html-option-element/HTMLOptionElement.js';
-import { beforeEach, describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import QuerySelector from '../../src/query-selector/QuerySelector.js';
 import DOMExceptionNameEnum from '../../src/exception/DOMExceptionNameEnum.js';
 
@@ -1107,6 +1107,42 @@ describe('QuerySelector', () => {
 			expect(elements[0].id).toBe('a');
 			expect(elements[1].id).toBe('c');
 			expect(elements[2].id).toBe('d');
+		});
+
+		it('Returns all elements matching ":invalid" and ":valid".', () => {
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<input id="a" required>
+				<input id="b" required value="filled">
+				<input id="c" required disabled>
+				<div id="d"></div>
+			`;
+
+			const invalid = container.querySelectorAll(':invalid');
+			const valid = container.querySelectorAll(':valid');
+
+			expect(invalid.length).toBe(1);
+			expect(invalid[0].id).toBe('a');
+			expect(valid.length).toBe(1);
+			expect(valid[0].id).toBe('b');
+		});
+
+		it('Does not return cached results for ":invalid" and ":valid" after the value changes.', () => {
+			document.body.innerHTML = `<input id="a" required><textarea id="b" required></textarea>`;
+			const input = <HTMLInputElement>document.getElementById('a');
+			const listener = vi.fn();
+			document.addEventListener('invalid', listener, true);
+
+			expect(document.querySelectorAll(':invalid').length).toBe(2);
+			expect(input.matches(':invalid')).toBe(true);
+
+			input.value = 'filled';
+
+			expect(document.querySelectorAll(':invalid').length).toBe(1);
+			expect(document.querySelector(':invalid')?.id).toBe('b');
+			expect(input.matches(':invalid')).toBe(false);
+			expect(input.matches(':valid')).toBe(true);
+			expect(listener).not.toHaveBeenCalled();
 		});
 
 		it('Returns all elements matching "span:not([type=hidden])".', () => {

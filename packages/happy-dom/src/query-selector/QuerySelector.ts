@@ -30,6 +30,15 @@ const GLOBAL_SELECTOR_CACHE: Map<string, Array<Array<SelectorItem>>> = new Map()
 const MAX_GLOBAL_SELECTOR_CACHE_SIZE = 4096;
 
 /**
+ * Selector groups whose result must not be stored in the query caches, as they depend on state
+ * that does not invalidate them (":valid" and ":invalid" read live constraint validation state,
+ * such as the current value of an input).
+ */
+const UNCACHEABLE_SELECTOR_GROUPS: WeakSet<Array<Array<SelectorItem>>> = new WeakSet();
+const UNCACHEABLE_SELECTOR_REGEXP = /:(?:in)?valid(?![\w-])/i;
+const NO_CACHE = { set: (): void => {} };
+
+/**
  * Namespace-aware tag name comparison matching SelectorItem.matchWeight().
  *
  * @param element Element to test.
@@ -79,6 +88,10 @@ export default class QuerySelector {
 			globalMatchFunction: this.globalMatchFunction,
 			ignoreErrors: options.ignoreErrors
 		}).getSelectorGroups(trimmed);
+
+		if (UNCACHEABLE_SELECTOR_REGEXP.test(trimmed)) {
+			UNCACHEABLE_SELECTOR_GROUPS.add(groups);
+		}
 
 		// Only cache non-empty valid selector groups globally (invalid selectors with ignoreErrors=true
 		// return [], which must still throw when ignoreErrors=false).
@@ -168,12 +181,12 @@ export default class QuerySelector {
 			);
 		}
 
-		const cache = node[PropertySymbol.cache].querySelectorAll;
+		const selectorCache = node[PropertySymbol.cache].querySelectorAll;
 		const rootForVersion = this.getVersionRoot(node);
 		const nodeVersion = node[PropertySymbol.subtreeVersion];
 		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
 
-		const cachedResult = cache.get(selector);
+		const cachedResult = selectorCache.get(selector);
 
 		if (cachedResult) {
 			if (
@@ -183,12 +196,13 @@ export default class QuerySelector {
 			) {
 				return cachedResult.result;
 			}
-			cache.delete(selector);
+			selectorCache.delete(selector);
 		}
 
 		const isDoc = node[PropertySymbol.nodeType] === NodeTypeEnum.documentNode;
 		const scope = isDoc ? (<Document>node).documentElement : node;
 		const groups = this.getSelectorGroups({ window, scope, selector });
+		const cache = UNCACHEABLE_SELECTOR_GROUPS.has(groups) ? NO_CACHE : selectorCache;
 		const items: Element[] = [];
 		const nodeList = new NodeList<Element>(PropertySymbol.illegalConstructor, items);
 
@@ -445,12 +459,12 @@ export default class QuerySelector {
 			);
 		}
 
-		const cache = node[PropertySymbol.cache].querySelector;
+		const selectorCache = node[PropertySymbol.cache].querySelector;
 		const rootForVersion = this.getVersionRoot(node);
 		const nodeVersion = node[PropertySymbol.subtreeVersion];
 		const docVersion = rootForVersion[PropertySymbol.subtreeVersion];
 
-		const cachedResult = cache.get(selector);
+		const cachedResult = selectorCache.get(selector);
 
 		if (cachedResult) {
 			if (
@@ -460,12 +474,13 @@ export default class QuerySelector {
 			) {
 				return cachedResult.result.element;
 			}
-			cache.delete(selector);
+			selectorCache.delete(selector);
 		}
 
 		const isDoc = node[PropertySymbol.nodeType] === NodeTypeEnum.documentNode;
 		const scope = isDoc ? (<Document>node).documentElement : node;
 		const groups = this.getSelectorGroups({ window, scope, selector });
+		const cache = UNCACHEABLE_SELECTOR_GROUPS.has(groups) ? NO_CACHE : selectorCache;
 
 		const isElementOrShadow =
 			node[PropertySymbol.nodeType] === NodeTypeEnum.elementNode ||
@@ -699,6 +714,7 @@ export default class QuerySelector {
 			ignoreErrors
 		});
 
+		const cacheResult = cache !== null && !UNCACHEABLE_SELECTOR_GROUPS.has(groups);
 		let matchResult: ISelectorMatch | null = null;
 
 		for (let i = 0, max = groups.length; i < max; i++) {
@@ -714,7 +730,7 @@ export default class QuerySelector {
 			}
 		}
 
-		if (cache) {
+		if (cacheResult) {
 			cache.set(selector, {
 				result: { match: matchResult },
 				docVersion

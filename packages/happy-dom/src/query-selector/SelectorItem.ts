@@ -474,6 +474,16 @@ export default class SelectorItem {
 					: -1;
 			case 'required':
 				return 'required' in element && element.hasAttribute('required') ? 10 : -1;
+			case 'invalid':
+			case 'valid': {
+				// :valid / :invalid only apply to elements that are candidates for constraint validation.
+				// Reads validity directly: checkValidity() would dispatch "invalid" events from a selector match.
+				if (!('willValidate' in element) || !(<HTMLInputElement>element).willValidate) {
+					return -1;
+				}
+				const isValid = (<HTMLInputElement>element).validity.valid;
+				return (pseudo.name === 'invalid' ? !isValid : isValid) ? 10 : -1;
+			}
 			case 'empty':
 				return !element[PropertySymbol.elementArray].length ? 10 : -1;
 			case 'root': {
