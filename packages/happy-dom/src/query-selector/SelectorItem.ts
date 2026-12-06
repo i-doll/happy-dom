@@ -472,6 +472,8 @@ export default class SelectorItem {
 				return 'disabled' in element && HTMLElementUtility.isEffectivelyDisabled(element)
 					? 10
 					: -1;
+			case 'required':
+				return 'required' in element && element.hasAttribute('required') ? 10 : -1;
 			case 'empty':
 				return !element[PropertySymbol.elementArray].length ? 10 : -1;
 			case 'root': {
