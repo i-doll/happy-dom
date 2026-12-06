@@ -182,6 +182,21 @@ describe('DetachedWindowAPI', () => {
 	});
 
 	describe('abort()', () => {
+		it('Resolves without waiting for timers that are started after it was called.', async () => {
+			const promise = window.happyDOM?.abort();
+			// For example the handler of an aborted request that starts a timer.
+			Promise.resolve().then(() => window.setTimeout(() => {}, 60000));
+
+			const result = await Promise.race([
+				promise?.then(() => 'resolved'),
+				new Promise((resolve) => setTimeout(() => resolve('pending'), 1000))
+			]);
+
+			expect(result).toBe('resolved');
+
+			await window.happyDOM?.close();
+		});
+
 		it('Cancels all ongoing asynchrounous tasks.', async () => {
 			const responseText = '{ "test": "test" }';
 			mockModule('https', {
@@ -268,18 +283,18 @@ describe('DetachedWindowAPI', () => {
 		});
 
 		it('Drains chained microtasks before resolving an idle abort.', async () => {
-			let callbackRan = false;
-			Promise.resolve().then(() =>
-				Promise.resolve().then(() => {
-					window.setTimeout(() => {
-						callbackRan = true;
-					}, 20);
-				})
-			);
+			let microtasksRan = false;
+			let chain = Promise.resolve();
+			for (let i = 0; i < 10; i++) {
+				chain = chain.then(() => Promise.resolve());
+			}
+			chain.then(() => {
+				microtasksRan = true;
+			});
 
 			await window.happyDOM?.abort();
 
-			expect(callbackRan).toBe(true);
+			expect(microtasksRan).toBe(true);
 		});
 	});
 
