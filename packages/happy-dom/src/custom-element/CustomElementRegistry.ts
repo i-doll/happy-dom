@@ -13,6 +13,8 @@ import type ICustomElementDefinition from './ICustomElementDefinition.js';
 export default class CustomElementRegistry {
 	public [PropertySymbol.registry]: Map<string, ICustomElementDefinition> = new Map();
 	public [PropertySymbol.classRegistry]: Map<typeof HTMLElement, string> = new Map();
+	// Set once a form-associated custom element has been defined, so that forms only search for them when needed.
+	public [PropertySymbol.formAssociated] = false;
 	public [PropertySymbol.callbacks]: Map<string, Array<() => void>> = new Map();
 	public [PropertySymbol.destroyed]: boolean = false;
 	#window: BrowserWindow;
@@ -71,6 +73,10 @@ export default class CustomElementRegistry {
 		elementClass.prototype[PropertySymbol.tagName] = tagName;
 		elementClass.prototype[PropertySymbol.localName] = name;
 		elementClass.prototype[PropertySymbol.namespaceURI] = NamespaceURI.html;
+		elementClass.prototype[PropertySymbol.formAssociated] = !!elementClass.formAssociated;
+		if (elementClass.formAssociated) {
+			this[PropertySymbol.formAssociated] = true;
+		}
 
 		// ObservedAttributes should only be called once by CustomElementRegistry (see #117)
 		const observedAttributes: Set<string> = new Set();

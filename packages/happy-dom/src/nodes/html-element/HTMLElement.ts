@@ -11,6 +11,10 @@ import HTMLElementUtility from './HTMLElementUtility.js';
 import DOMStringMap from '../../dom/DOMStringMap.js';
 import type Attr from '../attr/Attr.js';
 import ElementEventAttributeUtility from '../element/ElementEventAttributeUtility.js';
+import ElementInternals from '../../element-internals/ElementInternals.js';
+import DOMExceptionNameEnum from '../../exception/DOMExceptionNameEnum.js';
+import type File from '../../file/File.js';
+import type FormData from '../../form-data/FormData.js';
 
 const HIDDEN_UNTIL_FOUND = 'until-found';
 
@@ -38,6 +42,7 @@ export default class HTMLElement extends Element {
 	// Public properties
 	public declare cloneNode: (deep?: boolean) => HTMLElement;
 	public static observedAttributes?: string[];
+	public static formAssociated?: boolean;
 
 	// Internal properties
 	public declare [PropertySymbol.accessKey]: string;
@@ -52,6 +57,9 @@ export default class HTMLElement extends Element {
 	public declare [PropertySymbol.style]: CSSStyleDeclaration | null;
 	public declare [PropertySymbol.dataset]: DOMStringMap | null;
 	public declare [PropertySymbol.customElementDefineCallback]: (() => void) | null;
+	public declare [PropertySymbol.formAssociated]: boolean;
+	public declare [PropertySymbol.internalsFormValue]: File | string | FormData | null;
+	public declare [PropertySymbol.elementInternals]: ElementInternals | null;
 
 	/**
 	 * Constructor.
@@ -1074,6 +1082,35 @@ export default class HTMLElement extends Element {
 	}
 
 	/**
+	 * Attaches an ElementInternals instance, giving a form-associated custom element (one
+	 * whose class declares `static formAssociated = true`) a submission value, form ownership
+	 * and validity reporting.
+	 *
+	 * @returns Element internals.
+	 */
+	public attachInternals(): ElementInternals {
+		const window = this[PropertySymbol.window];
+
+		if (!this[PropertySymbol.formAssociated]) {
+			throw new window.DOMException(
+				"Failed to execute 'attachInternals' on 'HTMLElement': The target element is not a form-associated custom element.",
+				DOMExceptionNameEnum.notSupportedError
+			);
+		}
+
+		if (this[PropertySymbol.elementInternals]) {
+			throw new window.DOMException(
+				"Failed to execute 'attachInternals' on 'HTMLElement': ElementInternals for the specified element was already attached.",
+				DOMExceptionNameEnum.notSupportedError
+			);
+		}
+
+		this[PropertySymbol.elementInternals] = new ElementInternals(this);
+
+		return this[PropertySymbol.elementInternals];
+	}
+
+	/**
 	 * Triggers a blur event.
 	 */
 	public blur(): void {
@@ -1292,3 +1329,6 @@ HTMLElement.prototype[PropertySymbol.clientTop] = 0;
 HTMLElement.prototype[PropertySymbol.style] = null;
 HTMLElement.prototype[PropertySymbol.dataset] = null;
 HTMLElement.prototype[PropertySymbol.customElementDefineCallback] = null;
+HTMLElement.prototype[PropertySymbol.formAssociated] = false;
+HTMLElement.prototype[PropertySymbol.internalsFormValue] = null;
+HTMLElement.prototype[PropertySymbol.elementInternals] = null;

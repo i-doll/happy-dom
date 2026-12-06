@@ -31,6 +31,7 @@ import CSSMediaRule from '../css/rules/CSSMediaRule.js';
 import CSSStyleRule from '../css/rules/CSSStyleRule.js';
 import CSSSupportsRule from '../css/rules/CSSSupportsRule.js';
 import CustomElementRegistry from '../custom-element/CustomElementRegistry.js';
+import ElementInternals from '../element-internals/ElementInternals.js';
 import type DOMParser from '../dom-parser/DOMParser.js';
 import XPathEvaluator from '../xpath/XPathEvaluator.js';
 import XPathExpression from '../xpath/XPathExpression.js';
@@ -686,6 +687,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly TimeRanges: typeof TimeRanges;
 	public declare readonly TextTrackCueList: typeof TextTrackCueList;
 	public declare readonly ValidityState: typeof ValidityState;
+	public declare readonly ElementInternals: typeof ElementInternals;
 	public declare readonly MutationRecord: typeof MutationRecord;
 	public declare readonly IntersectionObserver: typeof IntersectionObserver;
 	public declare readonly IntersectionObserverEntry: typeof IntersectionObserverEntry;
@@ -3464,6 +3466,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		TimeRanges,
 		TextTrackCueList,
 		ValidityState,
+		ElementInternals,
 		MutationRecord,
 		IntersectionObserver,
 		IntersectionObserverEntry,
