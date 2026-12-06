@@ -6,7 +6,7 @@ import { ModuleMocker } from 'jest-mock';
 import { LegacyFakeTimers, ModernFakeTimers } from '@jest/fake-timers';
 import type { JestEnvironment, EnvironmentContext } from '@jest/environment';
 import type { IOptionalBrowserSettings } from 'happy-dom';
-import { Window, BrowserErrorCaptureEnum } from 'happy-dom';
+import { Window, BrowserErrorCaptureEnum, PropertySymbol } from 'happy-dom';
 import type { Script } from 'vm';
 import type { Global, Config } from '@jest/types';
 
@@ -168,6 +168,7 @@ export default class HappyDOMEnvironment implements JestEnvironment {
 	 * @returns Result.
 	 */
 	public runScript(script: Script): null {
+		this.window[PropertySymbol.ensureVMContext]();
 		return script.runInContext(this.global);
 	}
 
@@ -177,6 +178,7 @@ export default class HappyDOMEnvironment implements JestEnvironment {
 	 * @returns Context.
 	 */
 	public getVmContext(): VM.Context {
+		this.window[PropertySymbol.ensureVMContext]();
 		return this.global;
 	}
 }

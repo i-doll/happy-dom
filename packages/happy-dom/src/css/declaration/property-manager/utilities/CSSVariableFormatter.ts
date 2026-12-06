@@ -13,6 +13,16 @@ export default class CSSVariableFormatter {
 	 * @returns Parsed value.
 	 */
 	public static getVariable(value: string): string | null {
+		// Fast reject: CSS variables always start with 'var('
+		if (
+			value.length < 7 ||
+			value.charCodeAt(0) !== 118 ||
+			value.charCodeAt(1) !== 97 ||
+			value.charCodeAt(2) !== 114 ||
+			value.charCodeAt(3) !== 40
+		) {
+			return null;
+		}
 		const simpleVariableMatch = value.match(GET_SIMPLE_VARIABLE_REGEXP);
 
 		if (simpleVariableMatch) {

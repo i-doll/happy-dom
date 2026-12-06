@@ -242,6 +242,11 @@ export default class HTMLLinkElement extends HTMLElement {
 	public override [PropertySymbol.connectedToDocument](): void {
 		super[PropertySymbol.connectedToDocument]();
 
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		if (root) {
+			(root[PropertySymbol.styleElements] ??= new Set()).add(this);
+		}
+
 		const rel = this.getAttribute('rel');
 		const href = this.getAttribute('href');
 
@@ -270,8 +275,18 @@ export default class HTMLLinkElement extends HTMLElement {
 	/**
 	 * @override
 	 */
+	public override [PropertySymbol.disconnectedFromNode](): void {
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		root?.[PropertySymbol.styleElements]?.delete(this);
+		super[PropertySymbol.disconnectedFromNode]();
+	}
+
+	/**
+	 * @override
+	 */
 	public override [PropertySymbol.disconnectedFromDocument](): void {
 		super[PropertySymbol.disconnectedFromDocument]();
+		this[PropertySymbol.ownerDocument]?.[PropertySymbol.styleElements]?.delete(this);
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
 	}
 

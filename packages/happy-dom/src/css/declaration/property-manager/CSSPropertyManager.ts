@@ -14,6 +14,15 @@ const TO_STRING_SHORTHAND_PROPERTIES = [
 	['font']
 ];
 
+interface ICachedParsedProperty {
+	keys: string[];
+	values: string[];
+}
+
+const PARSED_PROPERTY_CACHE: Map<string, Map<string, ICachedParsedProperty | null>> = new Map();
+let parsedPropertyCacheEntries = 0;
+const MAX_PARSED_PROPERTY_CACHE_ENTRIES = 4096;
+
 /**
  * CSS property manager.
  */
@@ -249,6 +258,28 @@ export default class CSSPropertyManager {
 		if (value === null) {
 			this.remove(name);
 			return [];
+		}
+
+		// Fast path: lookup cached property expansion for (name, value)
+		let valueMap = PARSED_PROPERTY_CACHE.get(name);
+		if (valueMap !== undefined) {
+			const cached = valueMap.get(value);
+			if (cached !== undefined) {
+				if (cached === null) {
+					return [];
+				}
+				const keys = cached.keys;
+				const values = cached.values;
+				const len = keys.length;
+				if (len > 0) {
+					this.definedPropertyNames[name] = true;
+					const props = this.properties;
+					for (let i = 0; i < len; i++) {
+						props[keys[i]] = { value: values[i], important };
+					}
+				}
+				return keys;
+			}
 		}
 
 		let properties = null;
@@ -515,9 +546,25 @@ export default class CSSPropertyManager {
 		}
 
 		const keys = properties !== null ? Object.keys(properties) : [];
-		if (keys?.length > 0) {
+		if (keys.length > 0) {
 			this.definedPropertyNames[name] = true;
 			Object.assign(this.properties, properties);
+		}
+		if (parsedPropertyCacheEntries < MAX_PARSED_PROPERTY_CACHE_ENTRIES) {
+			if (!valueMap) {
+				valueMap = new Map();
+				PARSED_PROPERTY_CACHE.set(name, valueMap);
+			}
+			if (keys.length === 0) {
+				valueMap.set(value, null);
+			} else {
+				const values: string[] = new Array(keys.length);
+				for (let i = 0; i < keys.length; i++) {
+					values[i] = properties![keys[i]].value;
+				}
+				valueMap.set(value, { keys, values });
+			}
+			parsedPropertyCacheEntries++;
 		}
 		return keys;
 	}
@@ -531,7 +578,7 @@ export default class CSSPropertyManager {
 		const _class = <typeof CSSPropertyManager>this.constructor;
 		const clone: CSSPropertyManager = new _class();
 
-		clone.properties = structuredClone(this.properties);
+		clone.properties = Object.assign({}, this.properties);
 		clone.definedPropertyNames = Object.assign({}, this.definedPropertyNames);
 
 		return clone;

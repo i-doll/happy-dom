@@ -21,7 +21,7 @@ export default class NamedNodeMapProxyFactory {
 		return new Proxy<NamedNodeMap>(namedNodeMap, {
 			get: (target, property) => {
 				if (property === 'length') {
-					return namedNodeMap[PropertySymbol.items].size;
+					return namedNodeMap.length;
 				}
 				if (property in target || typeof property === 'symbol') {
 					methodBinder.bind(property);

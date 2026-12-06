@@ -10,12 +10,12 @@ export default class UIEvent extends Event {
 	public static CAPTURING_PHASE = 1;
 	public static AT_TARGET = 2;
 	public static BUBBLING_PHASE = 3;
-	public readonly detail: number;
-	public readonly layerX: number = 0;
-	public readonly layerY: number = 0;
-	public readonly pageX: number = 0;
-	public readonly pageY: number = 0;
-	public readonly view: BrowserWindow | null;
+	public declare readonly detail: number;
+	public declare readonly layerX: number;
+	public declare readonly layerY: number;
+	public declare readonly pageX: number;
+	public declare readonly pageY: number;
+	public declare readonly view: BrowserWindow | null;
 
 	/**
 	 * Constructor.
@@ -26,7 +26,20 @@ export default class UIEvent extends Event {
 	constructor(type: string, eventInit: IUIEventInit | null = null) {
 		super(type, eventInit);
 
-		this.detail = eventInit?.detail ?? 0;
-		this.view = eventInit?.view ?? null;
+		if (eventInit) {
+			if (eventInit.detail !== undefined && eventInit.detail !== 0) {
+				(<number>this.detail) = eventInit.detail;
+			}
+			if (eventInit.view !== undefined && eventInit.view !== null) {
+				(<BrowserWindow | null>this.view) = eventInit.view;
+			}
+		}
 	}
 }
+
+(<number>UIEvent.prototype.detail) = 0;
+(<number>UIEvent.prototype.layerX) = 0;
+(<number>UIEvent.prototype.layerY) = 0;
+(<number>UIEvent.prototype.pageX) = 0;
+(<number>UIEvent.prototype.pageY) = 0;
+(<BrowserWindow | null>UIEvent.prototype.view) = null;

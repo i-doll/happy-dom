@@ -11,9 +11,9 @@ import type HTMLStyleElement from '../html-style-element/HTMLStyleElement.js';
  */
 export default class Text extends CharacterData {
 	public declare cloneNode: (deep?: boolean) => Text;
-	public override [PropertySymbol.nodeType] = NodeTypeEnum.textNode;
-	public override [PropertySymbol.textAreaNode]: HTMLTextAreaElement | null = null;
-	public override [PropertySymbol.styleNode]: HTMLStyleElement | null = null;
+	public declare [PropertySymbol.nodeType]: NodeTypeEnum;
+	public declare [PropertySymbol.textAreaNode]: HTMLTextAreaElement | null;
+	public declare [PropertySymbol.styleNode]: HTMLStyleElement | null;
 
 	/**
 	 * Node name.
@@ -125,21 +125,6 @@ export default class Text extends CharacterData {
 	/**
 	 * @override
 	 */
-	public override [PropertySymbol.connectedToNode](): void {
-		super[PropertySymbol.connectedToNode]();
-
-		if (this[PropertySymbol.textAreaNode]) {
-			(<HTMLTextAreaElement>this[PropertySymbol.textAreaNode])[PropertySymbol.resetSelection]();
-		}
-
-		if (this[PropertySymbol.styleNode] && this[PropertySymbol.data]) {
-			this[PropertySymbol.styleNode][PropertySymbol.updateSheet]();
-		}
-	}
-
-	/**
-	 * @override
-	 */
 	public override [PropertySymbol.disconnectedFromNode](): void {
 		if (this[PropertySymbol.textAreaNode]) {
 			(<HTMLTextAreaElement>this[PropertySymbol.textAreaNode])[PropertySymbol.resetSelection]();
@@ -152,3 +137,5 @@ export default class Text extends CharacterData {
 		super[PropertySymbol.disconnectedFromNode]();
 	}
 }
+
+Text.prototype[PropertySymbol.nodeType] = NodeTypeEnum.textNode;

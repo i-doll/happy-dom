@@ -1,4 +1,5 @@
 import Element from '../element/Element.js';
+import EventTarget from '../../event/EventTarget.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
 import CSSStyleDeclaration from '../../css/declaration/CSSStyleDeclaration.js';
 import PointerEvent from '../../event/events/PointerEvent.js';
@@ -45,24 +46,14 @@ export default class HTMLElement extends Element {
 		// constructor runs with `this` = the existing element (same mechanism real browsers use)
 		//
 		// It's also important to not initialize properties
-		if ((<typeof HTMLElement>this.constructor)[PropertySymbol.customElementUpgradeTarget]) {
+		if (
+			EventTarget.isUpgrading &&
+			(<typeof HTMLElement>this.constructor)[PropertySymbol.customElementUpgradeTarget]
+		) {
 			return <HTMLElement>(
 				(<typeof HTMLElement>this.constructor)[PropertySymbol.customElementUpgradeTarget]
 			);
 		}
-
-		this[PropertySymbol.accessKey] = '';
-		this[PropertySymbol.offsetHeight] = 0;
-		this[PropertySymbol.offsetWidth] = 0;
-		this[PropertySymbol.offsetLeft] = 0;
-		this[PropertySymbol.offsetTop] = 0;
-		this[PropertySymbol.clientHeight] = 0;
-		this[PropertySymbol.clientWidth] = 0;
-		this[PropertySymbol.clientLeft] = 0;
-		this[PropertySymbol.clientTop] = 0;
-		this[PropertySymbol.style] = null;
-		this[PropertySymbol.dataset] = null;
-		this[PropertySymbol.customElementDefineCallback] = null;
 	}
 
 	// Events
@@ -1015,24 +1006,25 @@ export default class HTMLElement extends Element {
 	 * @see https://html.spec.whatwg.org/multipage/dom.html#htmlelement
 	 */
 	public override [PropertySymbol.connectedToDocument](): void {
-		const window = this[PropertySymbol.window];
-		const localName = this[PropertySymbol.localName]!;
-		const allCallbacks = window.customElements[PropertySymbol.callbacks];
-
-		// This element can potentially be a custom element that has not been defined yet
-		// Therefore we need to register a callback for when it is defined in CustomElementRegistry and replace it with the registered element (see #404)
-		if (this.constructor === window.HTMLElement && localName.includes('-') && allCallbacks) {
-			if (window.customElements.get(localName)) {
-				this[PropertySymbol.onCustomElementConnected]();
-			} else if (!this[PropertySymbol.customElementDefineCallback]) {
-				const callback = this[PropertySymbol.onCustomElementConnected].bind(this);
-				const callbacks = allCallbacks.get(localName);
-				if (callbacks) {
-					callbacks.unshift(callback);
-				} else {
-					allCallbacks.set(localName, [callback]);
+		if (this.constructor === HTMLElement) {
+			const localName = this[PropertySymbol.localName]!;
+			if (localName.includes('-')) {
+				const window = this[PropertySymbol.window];
+				const allCallbacks = window.customElements[PropertySymbol.callbacks];
+				if (allCallbacks) {
+					if (window.customElements.get(localName)) {
+						this[PropertySymbol.onCustomElementConnected]();
+					} else if (!this[PropertySymbol.customElementDefineCallback]) {
+						const callback = this[PropertySymbol.onCustomElementConnected].bind(this);
+						const callbacks = allCallbacks.get(localName);
+						if (callbacks) {
+							callbacks.unshift(callback);
+						} else {
+							allCallbacks.set(localName, [callback]);
+						}
+						this[PropertySymbol.customElementDefineCallback] = callback;
+					}
 				}
-				this[PropertySymbol.customElementDefineCallback] = callback;
 			}
 		}
 
@@ -1043,24 +1035,22 @@ export default class HTMLElement extends Element {
 	 * @override
 	 */
 	public override [PropertySymbol.disconnectedFromDocument](): void {
-		const window = this[PropertySymbol.window];
-		const localName = this[PropertySymbol.localName]!;
-		const allCallbacks = window.customElements[PropertySymbol.callbacks];
+		if (this.constructor === HTMLElement && this[PropertySymbol.customElementDefineCallback]) {
+			const localName = this[PropertySymbol.localName]!;
+			const allCallbacks = this[PropertySymbol.window].customElements[PropertySymbol.callbacks];
+			if (allCallbacks) {
+				const callbacks = allCallbacks.get(localName);
 
-		// This element can potentially be a custom element that has not been defined yet
-		// Therefore we need to register a callback for when it is defined in CustomElementRegistry and replace it with the registered element (see #404)
-		if (this.constructor === window.HTMLElement && localName.includes('-') && allCallbacks) {
-			const callbacks = allCallbacks.get(localName);
-
-			if (callbacks && this[PropertySymbol.customElementDefineCallback]) {
-				const index = callbacks.indexOf(this[PropertySymbol.customElementDefineCallback]);
-				if (index !== -1) {
-					callbacks.splice(index, 1);
+				if (callbacks) {
+					const index = callbacks.indexOf(this[PropertySymbol.customElementDefineCallback]);
+					if (index !== -1) {
+						callbacks.splice(index, 1);
+					}
+					if (!callbacks.length) {
+						allCallbacks.delete(localName);
+					}
+					this[PropertySymbol.customElementDefineCallback] = null;
 				}
-				if (!callbacks.length) {
-					allCallbacks.delete(localName);
-				}
-				this[PropertySymbol.customElementDefineCallback] = null;
 			}
 		}
 
@@ -1076,11 +1066,13 @@ export default class HTMLElement extends Element {
 	): void {
 		super[PropertySymbol.onSetAttribute](attribute, replacedAttribute);
 
-		this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
-			this,
-			'attributeChangedCallback',
-			[attribute.name, replacedAttribute?.value ?? null, attribute.value]
-		);
+		if (this.attributeChangedCallback) {
+			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
+				this,
+				'attributeChangedCallback',
+				[attribute.name, replacedAttribute?.value ?? null, attribute.value]
+			);
+		}
 	}
 
 	/**
@@ -1089,11 +1081,13 @@ export default class HTMLElement extends Element {
 	public override [PropertySymbol.onRemoveAttribute](removedAttribute: Attr): void {
 		super[PropertySymbol.onRemoveAttribute](removedAttribute);
 
-		this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
-			this,
-			'attributeChangedCallback',
-			[removedAttribute.name, removedAttribute.value, null]
-		);
+		if (this.attributeChangedCallback) {
+			this[PropertySymbol.window][PropertySymbol.customElementReactionStack].enqueueReaction(
+				this,
+				'attributeChangedCallback',
+				[removedAttribute.name, removedAttribute.value, null]
+			);
+		}
 	}
 
 	/**
@@ -1128,6 +1122,8 @@ export default class HTMLElement extends Element {
 		Object.setPrototypeOf(this, definition.elementClass.prototype);
 
 		// NodeFactory.upgradeTarget causes Element.constructor() to return this element
+		const prevUpgrading = EventTarget.isUpgrading;
+		EventTarget.isUpgrading = true;
 		definition.elementClass[PropertySymbol.customElementUpgradeTarget] = this;
 
 		// Call the constructor of the custom element class, which will run with `this` set to the existing element when super() is called
@@ -1135,6 +1131,7 @@ export default class HTMLElement extends Element {
 			new definition.elementClass();
 		} finally {
 			definition.elementClass[PropertySymbol.customElementUpgradeTarget] = null;
+			EventTarget.isUpgrading = prevUpgrading;
 		}
 
 		this[PropertySymbol.customElementDefineCallback] = null;
@@ -1147,3 +1144,16 @@ export default class HTMLElement extends Element {
 		}
 	}
 }
+
+HTMLElement.prototype[PropertySymbol.accessKey] = '';
+HTMLElement.prototype[PropertySymbol.offsetHeight] = 0;
+HTMLElement.prototype[PropertySymbol.offsetWidth] = 0;
+HTMLElement.prototype[PropertySymbol.offsetLeft] = 0;
+HTMLElement.prototype[PropertySymbol.offsetTop] = 0;
+HTMLElement.prototype[PropertySymbol.clientHeight] = 0;
+HTMLElement.prototype[PropertySymbol.clientWidth] = 0;
+HTMLElement.prototype[PropertySymbol.clientLeft] = 0;
+HTMLElement.prototype[PropertySymbol.clientTop] = 0;
+HTMLElement.prototype[PropertySymbol.style] = null;
+HTMLElement.prototype[PropertySymbol.dataset] = null;
+HTMLElement.prototype[PropertySymbol.customElementDefineCallback] = null;

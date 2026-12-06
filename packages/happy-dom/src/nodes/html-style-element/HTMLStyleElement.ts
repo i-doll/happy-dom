@@ -92,7 +92,20 @@ export default class HTMLStyleElement extends HTMLElement {
 	 */
 	public override [PropertySymbol.connectedToDocument](): void {
 		super[PropertySymbol.connectedToDocument]();
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		if (root) {
+			(root[PropertySymbol.styleElements] ??= new Set()).add(this);
+		}
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
+	}
+
+	/**
+	 * @override
+	 */
+	public override [PropertySymbol.disconnectedFromNode](): void {
+		const root = this[PropertySymbol.rootNode] || this[PropertySymbol.ownerDocument];
+		root?.[PropertySymbol.styleElements]?.delete(this);
+		super[PropertySymbol.disconnectedFromNode]();
 	}
 
 	/**
@@ -100,6 +113,7 @@ export default class HTMLStyleElement extends HTMLElement {
 	 */
 	public override [PropertySymbol.disconnectedFromDocument](): void {
 		super[PropertySymbol.disconnectedFromDocument]();
+		this[PropertySymbol.ownerDocument]?.[PropertySymbol.styleElements]?.delete(this);
 		this[PropertySymbol.sheet] = null;
 		this[PropertySymbol.ownerDocument][PropertySymbol.clearComputedStyleCache]();
 	}

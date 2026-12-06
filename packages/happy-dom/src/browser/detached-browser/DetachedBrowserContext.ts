@@ -16,12 +16,11 @@ import type IECMAScriptModuleCachedResult from '../../module/types/IECMAScriptMo
 export default class DetachedBrowserContext implements IBrowserContext {
 	public readonly pages: DetachedBrowserPage[];
 	public readonly browser: DetachedBrowser;
-	public readonly cookieContainer: ICookieContainer = new CookieContainer();
-	public readonly responseCache: IResponseCache = new ResponseCache();
-	public readonly preflightResponseCache: IPreflightResponseCache = new PreflightResponseCache();
 	public readonly closed: boolean = false;
-	public readonly [PropertySymbol.moduleCache]: Map<string, IECMAScriptModuleCachedResult> =
-		new Map();
+	#cookieContainer: ICookieContainer | null = null;
+	#responseCache: IResponseCache | null = null;
+	#preflightResponseCache: IPreflightResponseCache | null = null;
+	#moduleCache: Map<string, IECMAScriptModuleCachedResult> | null = null;
 
 	/**
 	 * Constructor.
@@ -32,6 +31,34 @@ export default class DetachedBrowserContext implements IBrowserContext {
 		this.browser = browser;
 		this.pages = [];
 		this.pages.push(new DetachedBrowserPage(this));
+	}
+
+	/**
+	 * Returns cookie container (lazily initialized).
+	 */
+	public get cookieContainer(): ICookieContainer {
+		return (this.#cookieContainer ??= new CookieContainer());
+	}
+
+	/**
+	 * Returns response cache (lazily initialized).
+	 */
+	public get responseCache(): IResponseCache {
+		return (this.#responseCache ??= new ResponseCache());
+	}
+
+	/**
+	 * Returns preflight response cache (lazily initialized).
+	 */
+	public get preflightResponseCache(): IPreflightResponseCache {
+		return (this.#preflightResponseCache ??= new PreflightResponseCache());
+	}
+
+	/**
+	 * Returns module cache (lazily initialized).
+	 */
+	public get [PropertySymbol.moduleCache](): Map<string, IECMAScriptModuleCachedResult> {
+		return (this.#moduleCache ??= new Map());
 	}
 
 	/**
@@ -60,9 +87,15 @@ export default class DetachedBrowserContext implements IBrowserContext {
 		}
 
 		(<DetachedBrowserPage[]>this.pages) = [];
-		this.cookieContainer.clearCookies();
-		this.responseCache.clear();
-		this.preflightResponseCache.clear();
+		if (this.#cookieContainer) {
+			this.#cookieContainer.clearCookies();
+		}
+		if (this.#responseCache) {
+			this.#responseCache.clear();
+		}
+		if (this.#preflightResponseCache) {
+			this.#preflightResponseCache.clear();
+		}
 	}
 
 	/**

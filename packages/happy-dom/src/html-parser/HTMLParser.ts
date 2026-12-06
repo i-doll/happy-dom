@@ -21,36 +21,6 @@ import NodeFactory from '../nodes/NodeFactory.js';
 import type Text from '../nodes/text/Text.js';
 
 /**
- * Markup RegExp.
- *
- * Group 1: Beginning of start tag (e.g. "div" in "<div").
- * Group 2: End tag (e.g. "div" in "</div>").
- * Group 3: Comment start tag "<!--"
- * Group 4: Comment end tag "-->"
- * Group 5: Document type start tag "<!"
- * Group 6: Processing instruction start tag "<?"
- * Group 7: End of self closing start tag (e.g. "/>" in "<img/>").
- * Group 8: End of start tag or comment tag (e.g. ">" in "<div>").
- */
-const MARKUP_REGEXP = /<([^\s/!>?]+)|<\/([^\s/!>?]+)\s*>|(<!--)|(-->|--!>)|(<!)|(<\?)|(\/>)|(>)/gm;
-
-/**
- * Attribute RegExp.
- *
- * Group 1: Attribute name when the attribute has a value with no apostrophes (e.g. "name" in "<div name=value>").
- * Group 2: Attribute value when the attribute has a value with no apostrophes (e.g. "value" in "<div name="value">").
- * Group 3: Attribute name when the attribute has a value using double apostrophe (e.g. "name" in "<div name="value">").
- * Group 4: Attribute value when the attribute has a value using double apostrophe (e.g. "value" in "<div name="value">").
- * Group 5: Attribute end apostrophe when the attribute has a value using double apostrophe (e.g. '"' in "<div name="value">").
- * Group 6: Attribute name when the attribute has a value using single apostrophe (e.g. "name" in "<div name='value'>").
- * Group 7: Attribute value when the attribute has a value using single apostrophe (e.g. "value" in "<div name='value'>").
- * Group 8: Attribute end apostrophe when the attribute has a value using single apostrophe (e.g. "'" in "<div name='value'>").
- * Group 9: Attribute name when the attribute has no value (e.g. "disabled" in "<div disabled>").
- */
-const ATTRIBUTE_REGEXP =
-	/\s*([a-zA-Z0-9-_:.$@?\\<\[\]]+)\s*=\s*([^"'=<>\\`\s]+)|\s*([a-zA-Z0-9-_:.$@?\\<\[\]]+)\s*=\s*"([^"]*)("{0,1})|\s*([a-zA-Z0-9-_:.$@?\\<\[\]]+)\s*=\s*'([^']*)('{0,1})|\s*([a-zA-Z0-9-_:.$@?\\<\[\]]+)/gm;
-
-/**
  * Document type attribute RegExp.
  *
  * Group 1: Attribute value.
@@ -68,15 +38,91 @@ const SPACE_REGEXP = /\s+/;
 const SPACE_IN_BEGINNING_REGEXP = /^\s+/;
 
 /**
+ * Lookup table for valid ASCII attribute name characters matching [a-zA-Z0-9-_:.$@?\\<\[\]].
+ */
+const ATTR_NAME_CHAR = new Uint8Array(128);
+for (let c = 48; c <= 57; c++) {
+	ATTR_NAME_CHAR[c] = 1;
+} // 0-9
+for (let c = 65; c <= 90; c++) {
+	ATTR_NAME_CHAR[c] = 1;
+} // A-Z
+for (let c = 97; c <= 122; c++) {
+	ATTR_NAME_CHAR[c] = 1;
+} // a-z
+ATTR_NAME_CHAR[45] = 1; // -
+ATTR_NAME_CHAR[95] = 1; // _
+ATTR_NAME_CHAR[58] = 1; // :
+ATTR_NAME_CHAR[46] = 1; // .
+ATTR_NAME_CHAR[36] = 1; // $
+ATTR_NAME_CHAR[64] = 1; // @
+ATTR_NAME_CHAR[63] = 1; // ?
+ATTR_NAME_CHAR[92] = 1; // \
+ATTR_NAME_CHAR[60] = 1; // <
+ATTR_NAME_CHAR[91] = 1; // [
+ATTR_NAME_CHAR[93] = 1; // ]
+
+/**
+ * Fast whitespace check (ASCII whitespace).
+ *
+ * @param c Char code.
+ * @returns True if whitespace.
+ */
+function isWhitespace(c: number): boolean {
+	return c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11;
+}
+
+/**
+ * Fast tag name terminator check: whitespace, '/', '!', '>', '?'.
+ *
+ * @param c Char code.
+ * @returns True if tag name terminator.
+ */
+function isTagNameEnd(c: number): boolean {
+	return (
+		c === 32 ||
+		c === 62 || // >
+		c === 47 || // /
+		c === 10 || // \n
+		c === 9 || // \t
+		c === 13 || // \r
+		c === 33 || // !
+		c === 63 || // ?
+		c === 12 || // \f
+		c === 11 // \v
+	);
+}
+
+/**
+ * Unquoted attribute value terminator check: whitespace, '"', "'", '=', '<', '>', '\\', '`'.
+ *
+ * @param c Char code.
+ * @returns True if terminator.
+ */
+function isUnquotedValueEnd(c: number): boolean {
+	return (
+		c === 32 ||
+		c === 62 || // >
+		c === 10 ||
+		c === 9 ||
+		c === 13 ||
+		c === 34 || // "
+		c === 39 || // '
+		c === 61 || // =
+		c === 60 || // <
+		c === 92 || // \
+		c === 96 || // `
+		c === 12 ||
+		c === 11
+	);
+}
+
+/**
  * Markup read state (which state the parser is in).
  */
 enum MarkupReadStateEnum {
-	any = 'any',
-	startTag = 'startTag',
-	comment = 'comment',
-	documentType = 'documentType',
-	processingInstruction = 'processingInstruction',
-	rawTextElement = 'rawTextElement'
+	any = 0,
+	rawTextElement = 1
 }
 
 /**
@@ -123,11 +169,17 @@ export default class HTMLParser {
 	private nodeStack: Node[] = [];
 	private tagNameStack: Array<string | null> = [];
 	private documentStructure: IHTMLDocumentStructure | null = null;
-	private startTagIndex = 0;
-	private markupRegExp: RegExp | null = null;
 	private nextElement: Element | null = null;
 	private currentNode: Node | null = null;
 	private readState: MarkupReadStateEnum = MarkupReadStateEnum.any;
+	private defaultElOnSet: any;
+	private defaultHtmlOnSet: any;
+	private defaultElCtd: any;
+	private defaultHtmlCtd: any;
+	private defaultNodeCtn: any;
+	private defaultAppendChild: any;
+	private htmlElementCtor: any;
+	private emptyArray: any[];
 
 	/**
 	 * Constructor.
@@ -145,6 +197,14 @@ export default class HTMLParser {
 		}
 	) {
 		this.window = window;
+		this.htmlElementCtor = window.HTMLElement;
+		this.defaultElOnSet = window.Element.prototype[PropertySymbol.onSetAttribute];
+		this.defaultHtmlOnSet = this.htmlElementCtor.prototype[PropertySymbol.onSetAttribute];
+		this.defaultElCtd = window.Element.prototype[PropertySymbol.connectedToDocument];
+		this.defaultHtmlCtd = this.htmlElementCtor.prototype[PropertySymbol.connectedToDocument];
+		this.defaultNodeCtn = window.Node.prototype[PropertySymbol.connectedToNode];
+		this.defaultAppendChild = window.Node.prototype[PropertySymbol.appendChild];
+		this.emptyArray = window.Node.prototype[PropertySymbol.nodeArray];
 
 		if (options?.evaluateScripts) {
 			this.evaluateScripts = true;
@@ -154,6 +214,7 @@ export default class HTMLParser {
 			this.isTemplateDocumentFragment = true;
 		}
 	}
+
 	/**
 	 * Parses HTML a root element containing nodes found.
 	 *
@@ -175,8 +236,6 @@ export default class HTMLParser {
 		this.currentNode = this.rootNode;
 		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 		this.documentStructure = null;
-		this.startTagIndex = 0;
-		this.markupRegExp = new RegExp(MARKUP_REGEXP);
 
 		if (this.rootNode[PropertySymbol.nodeType] === NodeTypeEnum.documentNode) {
 			const { doctype, documentElement, head, body } = <Document>this.rootNode;
@@ -223,119 +282,466 @@ export default class HTMLParser {
 			};
 		}
 
-		let match: RegExpExecArray | null;
-		let lastIndex = 0;
+		if (typeof html !== 'string') {
+			html = String(html);
+		}
 
-		html = String(html);
+		const len = html.length;
+		let pos = 0;
+		let textStart = 0;
 
-		while ((match = this.markupRegExp.exec(html))) {
-			switch (this.readState) {
-				case MarkupReadStateEnum.any:
-					// Plain text between tags.
-					if (
-						match.index !== lastIndex &&
-						(match[1] || match[2] || match[3] || match[4] || match[5] !== undefined || match[6])
-					) {
-						this.parsePlainText(html.substring(lastIndex, match.index));
+		while (pos < len) {
+			if (this.readState === MarkupReadStateEnum.rawTextElement) {
+				const rawStart = pos;
+				const currentTagName = (<Element>this.currentNode)[PropertySymbol.tagName]!;
+				let closed = false;
+
+				while (pos < len) {
+					const closeIdx = html.indexOf('</', pos);
+					if (closeIdx === -1) {
+						pos = len;
+						break;
 					}
-
-					if (match[1]) {
-						// Start tag.
-						this.nextElement = this.getStartTagElement(match[1]);
-
-						this.startTagIndex = this.markupRegExp.lastIndex;
-						this.readState = MarkupReadStateEnum.startTag;
-					} else if (match[2]) {
-						// End tag.
-						this.parseEndTag(match[2]);
-					} else if (match[3]) {
-						// Comment.
-						this.startTagIndex = this.markupRegExp.lastIndex;
-						this.readState = MarkupReadStateEnum.comment;
-					} else if (match[5] !== undefined) {
-						// Document type.
-						this.startTagIndex = this.markupRegExp.lastIndex;
-						this.readState = MarkupReadStateEnum.documentType;
-					} else if (match[6]) {
-						// Processing instruction.
-						this.startTagIndex = this.markupRegExp.lastIndex;
-						this.readState = MarkupReadStateEnum.processingInstruction;
-					} else {
-						// Plain text between tags, including the matched tag as it is not a valid start or end tag.
-						this.parsePlainText(html.substring(lastIndex, this.markupRegExp.lastIndex));
+					let tagEnd = closeIdx + 2;
+					while (tagEnd < len && !isTagNameEnd(html.charCodeAt(tagEnd))) {
+						tagEnd++;
 					}
-
-					break;
-				case MarkupReadStateEnum.startTag:
-					// End of start tag
-
-					// match[2] is matching an end tag in case the start tag wasn't closed (e.g. "<div\n</ul>" instead of "<div>\n</ul>").
-					// match[7] is matching "/>" (e.g. "<img/>").
-					// match[8] is matching ">" (e.g. "<div>").
-					if (match[7] || match[8] || match[2]) {
-						if (this.nextElement) {
-							const attributeString = html.substring(
-								this.startTagIndex,
-								match[2] ? this.markupRegExp.lastIndex - 1 : match.index
-							);
-							const isSelfClosed = !!match[7];
-
-							this.parseEndOfStartTag(attributeString, isSelfClosed);
-						} else {
-							// If "nextElement" is set to null, the tag is not allowed (<html>, <head> and <body> are not allowed in an HTML fragment or to be nested).
-							this.readState = MarkupReadStateEnum.any;
+					if (tagEnd > closeIdx + 2) {
+						let afterTag = tagEnd;
+						while (afterTag < len && isWhitespace(html.charCodeAt(afterTag))) {
+							afterTag++;
+						}
+						if (afterTag < len && html.charCodeAt(afterTag) === 62) {
+							const endTagName = html.slice(closeIdx + 2, tagEnd);
+							if (StringUtility.asciiUpperCase(endTagName) === currentTagName) {
+								this.parseRawTextElementContent(endTagName, html.slice(rawStart, closeIdx));
+								pos = afterTag + 1;
+								textStart = pos;
+								closed = true;
+								break;
+							}
 						}
 					}
-					break;
-				case MarkupReadStateEnum.comment:
-					// Comment end tag.
+					pos = closeIdx + 2;
+				}
 
-					if (match[4]) {
-						this.parseComment(html.substring(this.startTagIndex, match.index));
-					} else if (match[3]) {
-						// The "--" can be part of the end tag (e.g. "<!-->").
-						this.markupRegExp.lastIndex -= 2;
-					}
-					break;
-				case MarkupReadStateEnum.documentType:
-					// Document type end tag.
-
-					if (match[7] || match[8]) {
-						this.parseDocumentType(html.substring(this.startTagIndex, match.index));
-					}
-					break;
-				case MarkupReadStateEnum.processingInstruction:
-					// Processing instruction end tag.
-
-					if (match[7] || match[8]) {
-						// Processing instructions are not supported in HTML and are rendered as comments.
-						this.parseComment('?' + html.substring(this.startTagIndex, match.index));
-					}
-					break;
-				case MarkupReadStateEnum.rawTextElement:
-					// End tag of raw text content.
-
-					// <script> and <style> elements are raw text elements.
-
-					if (match[2]) {
-						this.parseRawTextElementContent(
-							match[2],
-							html.substring(this.startTagIndex, match.index)
-						);
-					}
-					break;
+				if (!closed) {
+					textStart = len;
+				}
+				continue;
 			}
 
-			lastIndex = this.markupRegExp.lastIndex;
+			// MarkupReadStateEnum.any: jump directly to next '<' using V8 SIMD indexOf
+			const lt = html.indexOf('<', pos);
+			if (lt === -1) {
+				break;
+			}
+
+			if (lt + 1 >= len) {
+				pos = len;
+				break;
+			}
+
+			const c1 = html.charCodeAt(lt + 1);
+
+			if (c1 === 47) {
+				// Potential end tag: </tagName\s*>
+				let tagEnd = lt + 2;
+				while (tagEnd < len && !isTagNameEnd(html.charCodeAt(tagEnd))) {
+					tagEnd++;
+				}
+				if (tagEnd > lt + 2) {
+					let afterTag = tagEnd;
+					while (afterTag < len && isWhitespace(html.charCodeAt(afterTag))) {
+						afterTag++;
+					}
+					if (afterTag < len && html.charCodeAt(afterTag) === 62) {
+						if (lt > textStart) {
+							this.parsePlainText(html.slice(textStart, lt));
+						}
+						const rawEndTag = html.slice(lt + 2, tagEnd);
+						const stackLen = this.tagNameStack.length;
+						if (
+							stackLen > 1 &&
+							(<Element>this.currentNode)[PropertySymbol.namespaceURI] === NamespaceURI.html &&
+							(<Element>this.currentNode)[PropertySymbol.localName] === rawEndTag
+						) {
+							this.nodeStack.pop();
+							this.tagNameStack.pop();
+							this.currentNode = this.nodeStack[stackLen - 2] || this.rootNode;
+						} else {
+							this.parseEndTag(rawEndTag);
+						}
+						pos = afterTag + 1;
+						textStart = pos;
+						continue;
+					}
+				}
+				// Not a valid end tag; treat as plain text
+				pos = lt + 1;
+				continue;
+			}
+
+			if (c1 === 33) {
+				// '<!' -> Comment or DocumentType
+				if (lt > textStart) {
+					this.parsePlainText(html.slice(textStart, lt));
+				}
+
+				if (lt + 3 < len && html.charCodeAt(lt + 2) === 45 && html.charCodeAt(lt + 3) === 45) {
+					// Comment: '<!--' ... '-->' or '--!>'
+					const contentStart = lt + 4;
+					let searchPos = contentStart;
+					let foundEnd = false;
+					while (searchPos < len) {
+						const dd = html.indexOf('--', searchPos);
+						if (dd === -1) {
+							break;
+						}
+						if (dd + 2 < len && html.charCodeAt(dd + 2) === 62) {
+							this.parseComment(html.slice(contentStart, dd));
+							pos = dd + 3;
+							textStart = pos;
+							foundEnd = true;
+							break;
+						}
+						if (dd + 3 < len && html.charCodeAt(dd + 2) === 33 && html.charCodeAt(dd + 3) === 62) {
+							this.parseComment(html.slice(contentStart, dd));
+							pos = dd + 4;
+							textStart = pos;
+							foundEnd = true;
+							break;
+						}
+						searchPos = dd + 1;
+					}
+					if (!foundEnd) {
+						pos = len;
+						textStart = len;
+					}
+					continue;
+				}
+
+				// Document type: '<!' ... '>' or '/>'
+				const contentStart = lt + 2;
+				const gt = html.indexOf('>', contentStart);
+				if (gt === -1) {
+					pos = len;
+					textStart = len;
+				} else {
+					const endIdx = gt > contentStart && html.charCodeAt(gt - 1) === 47 ? gt - 1 : gt;
+					this.parseDocumentType(html.slice(contentStart, endIdx));
+					pos = gt + 1;
+					textStart = pos;
+				}
+				continue;
+			}
+
+			if (c1 === 63) {
+				// Processing instruction: '<?' ... '>' or '/>'
+				if (lt > textStart) {
+					this.parsePlainText(html.slice(textStart, lt));
+				}
+				const contentStart = lt + 2;
+				const gt = html.indexOf('>', contentStart);
+				if (gt === -1) {
+					pos = len;
+					textStart = len;
+				} else {
+					const endIdx = gt > contentStart && html.charCodeAt(gt - 1) === 47 ? gt - 1 : gt;
+					this.parseComment('?' + html.slice(contentStart, endIdx));
+					pos = gt + 1;
+					textStart = pos;
+				}
+				continue;
+			}
+
+			if (!isTagNameEnd(c1)) {
+				// Start tag: <tagName ...>
+				if (lt > textStart) {
+					this.parsePlainText(html.slice(textStart, lt));
+				}
+
+				let tagEnd = lt + 2;
+				let hasUpper = c1 >= 65 && c1 <= 90;
+				while (tagEnd < len) {
+					const ch = html.charCodeAt(tagEnd);
+					if (isTagNameEnd(ch)) {
+						break;
+					}
+					if (ch >= 65 && ch <= 90) {
+						hasUpper = true;
+					}
+					tagEnd++;
+				}
+
+				const tagName = html.slice(lt + 1, tagEnd);
+				this.nextElement = this.getStartTagElement(tagName, hasUpper);
+
+				// Fast path: immediately closed tag like <div>, <tr>, <td>, <span>, <br/>
+				if (tagEnd < len) {
+					const nextCh = html.charCodeAt(tagEnd);
+					if (nextCh === 62) {
+						// '>'
+						if (this.nextElement) {
+							this.finishStartTag(false);
+						}
+						pos = tagEnd + 1;
+						textStart = pos;
+						continue;
+					}
+					if (nextCh === 47 && tagEnd + 1 < len && html.charCodeAt(tagEnd + 1) === 62) {
+						// '/>'
+						if (this.nextElement) {
+							this.finishStartTag(true);
+						}
+						pos = tagEnd + 2;
+						textStart = pos;
+						continue;
+					}
+				}
+
+				// Scan attributes and closing '>' / '/>'
+				const afterStartTag = this.scanStartTagAttributes(html, tagEnd, len);
+				if (afterStartTag === -1) {
+					// Unclosed start tag at EOF
+					pos = len;
+					textStart = len;
+				} else {
+					pos = afterStartTag;
+					textStart = pos;
+				}
+				continue;
+			}
+
+			// '<' followed by whitespace / '>' / etc.: plain text
+			pos = lt + 1;
 		}
 
 		// Plain text after tags.
-
-		if (lastIndex !== html.length && this.currentNode) {
-			this.parsePlainText(html.substring(lastIndex));
+		if (textStart < len && this.currentNode) {
+			this.parsePlainText(html.slice(textStart));
 		}
 
+		this.rootNode[PropertySymbol.clearCache]();
+
 		return this.rootNode;
+	}
+
+	/**
+	 * Scans attributes inside a start tag and finalizes the start tag.
+	 *
+	 * @param html HTML string.
+	 * @param start Index immediately after tag name.
+	 * @param len Length of html.
+	 * @returns Next index after '>' or '/>', or -1 if unclosed at EOF.
+	 */
+	private scanStartTagAttributes(html: string, start: number, len: number): number {
+		const element = this.nextElement;
+		const allowAttributes =
+			element !== null &&
+			(!this.documentStructure ||
+				element !== this.documentStructure.nodes.head ||
+				this.documentStructure.level < HTMLDocumentStructureLevelEnum.body);
+		const isSVG = allowAttributes && element![PropertySymbol.namespaceURI] === NamespaceURI.svg;
+		const attributes = allowAttributes ? element![PropertySymbol.attributes] : null;
+		const rootDocument = this.rootDocument!;
+		const AttrClass = this.window.Attr;
+		let canFastSetAttr =
+			allowAttributes &&
+			!isSVG &&
+			!element![PropertySymbol.isConnected] &&
+			!element!.attributeChangedCallback &&
+			!attributes![PropertySymbol.attrHasNamespaced] &&
+			(element![PropertySymbol.onSetAttribute] === this.defaultHtmlOnSet ||
+				element![PropertySymbol.onSetAttribute] === this.defaultElOnSet);
+
+		let p = start;
+		let cachedAttrItems = canFastSetAttr ? attributes![PropertySymbol.attrItems] : null;
+
+		while (p < len) {
+			// Skip whitespace
+			while (p < len && isWhitespace(html.charCodeAt(p))) {
+				p++;
+			}
+			if (p >= len) {
+				return -1;
+			}
+
+			const c = html.charCodeAt(p);
+
+			if (c === 62) {
+				// '>'
+				if (element) {
+					this.finishStartTag(false);
+				}
+				return p + 1;
+			}
+
+			if (c === 47) {
+				if (p + 1 < len && html.charCodeAt(p + 1) === 62) {
+					// '/>'
+					if (element) {
+						this.finishStartTag(true);
+					}
+					return p + 2;
+				}
+				p++;
+				continue;
+			}
+
+			// Scan attribute name (tracking uppercase & colon inline)
+			const nameStart = p;
+			let hasUpper = false;
+			let hasColon = false;
+			while (p < len) {
+				const ch = html.charCodeAt(p);
+				if (ch < 128 && ATTR_NAME_CHAR[ch]) {
+					if (ch >= 65 && ch <= 90) {
+						hasUpper = true;
+					} else if (ch === 58) {
+						hasColon = true;
+					}
+					p++;
+				} else {
+					break;
+				}
+			}
+
+			if (p === nameStart) {
+				// Unexpected character inside start tag; skip it
+				p++;
+				continue;
+			}
+
+			const nameEnd = p;
+
+			let rawValue = '';
+			let nextCode = p < len ? html.charCodeAt(p) : -1;
+			if (nextCode !== 61 && nextCode !== -1 && isWhitespace(nextCode)) {
+				p++;
+				while (p < len && isWhitespace(html.charCodeAt(p))) {
+					p++;
+				}
+				nextCode = p < len ? html.charCodeAt(p) : -1;
+			}
+
+			if (nextCode === 61) {
+				// '='
+				p++;
+				if (p >= len) {
+					return -1;
+				}
+				let quote = html.charCodeAt(p);
+				if (quote !== 34 && quote !== 39 && isWhitespace(quote)) {
+					p++;
+					while (p < len && isWhitespace(html.charCodeAt(p))) {
+						p++;
+					}
+					if (p >= len) {
+						return -1;
+					}
+					quote = html.charCodeAt(p);
+				}
+				if (quote === 34 || quote === 39) {
+					// Double or single quoted value
+					const valStart = p + 1;
+					const closeQuote = html.indexOf(quote === 34 ? '"' : "'", valStart);
+					if (closeQuote === -1) {
+						// Unclosed quote before EOF
+						return -1;
+					}
+					rawValue = html.slice(valStart, closeQuote);
+					p = closeQuote + 1;
+				} else {
+					// Unquoted value
+					const valStart = p;
+					while (p < len) {
+						const vc = html.charCodeAt(p);
+						if (isUnquotedValueEnd(vc)) {
+							break;
+						}
+						if (vc === 47 && p + 1 < len && html.charCodeAt(p + 1) === 62) {
+							break;
+						}
+						p++;
+					}
+					rawValue = html.slice(valStart, p);
+				}
+			}
+
+			if (allowAttributes) {
+				const name = html.slice(nameStart, nameEnd);
+				const value = rawValue
+					? rawValue.indexOf('&') !== -1
+						? XMLEncodeUtility.decodeHTMLAttributeValue(rawValue)
+						: rawValue
+					: '';
+
+				if (canFastSetAttr && !hasColon) {
+					const lowerName = hasUpper ? StringUtility.asciiLowerCase(name) : name;
+					if (cachedAttrItems === null) {
+						cachedAttrItems = new Map();
+						attributes![PropertySymbol.attrItems] = cachedAttrItems;
+						cachedAttrItems.set(lowerName, value);
+						if (lowerName.charCodeAt(0) === 111 && lowerName.charCodeAt(1) === 110) {
+							element![PropertySymbol.hasEventAttributes] = true;
+						}
+					} else if (!cachedAttrItems.has(lowerName)) {
+						cachedAttrItems.set(lowerName, value);
+						if (lowerName.charCodeAt(0) === 111 && lowerName.charCodeAt(1) === 110) {
+							element![PropertySymbol.hasEventAttributes] = true;
+						}
+					}
+				} else if (isSVG) {
+					const colonIdx = name.indexOf(':');
+					const part0 = colonIdx !== -1 ? name.slice(0, colonIdx) : name;
+					const part1 = colonIdx !== -1 ? name.slice(colonIdx + 1) : undefined;
+					let namespaceURI = null;
+
+					switch (part0) {
+						case 'xmlns':
+							namespaceURI = !part1 || part1 === 'xlink' ? NamespaceURI.xmlns : null;
+							break;
+						case 'xlink':
+							namespaceURI = NamespaceURI.xlink;
+							break;
+					}
+
+					if (!attributes!.getNamedItemNS(namespaceURI, part1 ?? name)) {
+						const attribute = NodeFactory.createNode(rootDocument, AttrClass);
+						attribute[PropertySymbol.namespaceURI] = namespaceURI;
+						attribute[PropertySymbol.name] = name;
+						attribute[PropertySymbol.localName] = namespaceURI && part1 ? part1 : name;
+						if (namespaceURI && part1) {
+							attribute[PropertySymbol.prefix] = part0;
+						}
+						attribute[PropertySymbol.value] = value;
+						attributes![PropertySymbol.setNamedItem](attribute);
+					}
+				} else {
+					const lowerName = hasUpper ? StringUtility.asciiLowerCase(name) : name;
+					if (!attributes!.getNamedItem(lowerName)) {
+						const attribute = NodeFactory.createNode(rootDocument, AttrClass);
+						attribute[PropertySymbol.name] = lowerName;
+						if (hasColon) {
+							const colonIdx = lowerName.indexOf(':');
+							attribute[PropertySymbol.localName] = lowerName.slice(colonIdx + 1);
+							attribute[PropertySymbol.prefix] = lowerName.slice(0, colonIdx);
+						} else {
+							attribute[PropertySymbol.localName] = lowerName;
+						}
+						attribute[PropertySymbol.value] = value;
+						attributes![PropertySymbol.setNamedItem](attribute);
+						cachedAttrItems = attributes![PropertySymbol.attrItems];
+						if (attributes![PropertySymbol.attrHasNamespaced]) {
+							canFastSetAttr = false;
+						}
+					}
+				}
+			}
+		}
+
+		return -1;
 	}
 
 	/**
@@ -357,9 +763,9 @@ export default class HTMLParser {
 					: text;
 
 			if (htmlText) {
-				const textNode = this.rootDocument!.createTextNode(
-					XMLEncodeUtility.decodeHTMLEntities(htmlText)
-				);
+				const decoded =
+					htmlText.indexOf('&') !== -1 ? XMLEncodeUtility.decodeHTMLEntities(htmlText) : htmlText;
+				const textNode = this.rootDocument!.createTextNode(decoded);
 				if (
 					this.currentNode === head &&
 					level === HTMLDocumentStructureLevelEnum.additionalHeadWithoutBody
@@ -385,210 +791,249 @@ export default class HTMLParser {
 				}
 			}
 		} else {
-			const textNode = this.rootDocument!.createTextNode(XMLEncodeUtility.decodeHTMLEntities(text));
-			this.currentNode![PropertySymbol.appendChild](textNode, true);
+			const decoded = text.indexOf('&') !== -1 ? XMLEncodeUtility.decodeHTMLEntities(text) : text;
+			const textNode = this.rootDocument!.createTextNode(decoded);
+			this.fastAppendText(this.currentNode!, textNode);
 		}
 	}
 
 	/**
-	 * Parses end of start tag.
+	 * Fast-path append for a newly created Text node during HTML parsing.
+	 * @param parent
+	 * @param textNode
+	 */
+	private fastAppendText(parent: Node, textNode: Text): void {
+		if (
+			parent[PropertySymbol.appendChild] === this.defaultAppendChild &&
+			parent[PropertySymbol.mutationListeners].length === 0 &&
+			!(<any>parent)[PropertySymbol.shadowRoot] &&
+			!parent[PropertySymbol.proxy] &&
+			!parent[PropertySymbol.styleNode] &&
+			!parent[PropertySymbol.textAreaNode] &&
+			!parent[PropertySymbol.formNode] &&
+			!parent[PropertySymbol.selectNode] &&
+			textNode[PropertySymbol.ownerDocument] ===
+				(parent[PropertySymbol.ownerDocument] || <Document>(<unknown>parent))
+		) {
+			textNode[PropertySymbol.parentNode] = parent;
+			if (parent[PropertySymbol.nodeArray] === this.emptyArray) {
+				parent[PropertySymbol.nodeArray] = [textNode];
+			} else {
+				parent[PropertySymbol.nodeArray].push(textNode);
+			}
+			if (parent[PropertySymbol.isConnected]) {
+				textNode[PropertySymbol.isConnected] = true;
+			}
+			const parentRoot = parent[PropertySymbol.rootNode];
+			if (parentRoot !== null) {
+				textNode[PropertySymbol.rootNode] = parentRoot;
+			}
+			return;
+		}
+		parent[PropertySymbol.appendChild](textNode, true);
+	}
+
+	/**
+	 * Fast-path append for a newly created Element node during HTML parsing.
+	 * @param parent
+	 * @param element
+	 */
+	private fastAppendElement(parent: Node, element: Element): void {
+		const ctd = element[PropertySymbol.connectedToDocument];
+		if (
+			parent[PropertySymbol.appendChild] === this.defaultAppendChild &&
+			parent[PropertySymbol.mutationListeners].length === 0 &&
+			!(<any>parent)[PropertySymbol.shadowRoot] &&
+			!parent[PropertySymbol.proxy] &&
+			!element[PropertySymbol.proxy] &&
+			!parent[PropertySymbol.styleNode] &&
+			!parent[PropertySymbol.textAreaNode] &&
+			!parent[PropertySymbol.formNode] &&
+			!parent[PropertySymbol.selectNode] &&
+			!element.connectedCallback &&
+			element[PropertySymbol.connectedToNode] === this.defaultNodeCtn &&
+			(ctd === this.defaultHtmlCtd || ctd === this.defaultElCtd) &&
+			!(
+				element.constructor === this.htmlElementCtor &&
+				element[PropertySymbol.localName]!.indexOf('-') !== -1
+			) &&
+			element[PropertySymbol.ownerDocument] ===
+				(parent[PropertySymbol.ownerDocument] || <Document>(<unknown>parent))
+		) {
+			element[PropertySymbol.parentNode] = parent;
+			if (parent[PropertySymbol.nodeArray] === this.emptyArray) {
+				parent[PropertySymbol.nodeArray] = [element];
+			} else {
+				parent[PropertySymbol.nodeArray].push(element);
+			}
+			if (parent[PropertySymbol.elementArray] === this.emptyArray) {
+				parent[PropertySymbol.elementArray] = [element];
+			} else {
+				parent[PropertySymbol.elementArray].push(element);
+			}
+			if (parent[PropertySymbol.isConnected]) {
+				element[PropertySymbol.isConnected] = true;
+				const parentRoot = parent[PropertySymbol.rootNode];
+				if (parentRoot !== null) {
+					element[PropertySymbol.rootNode] = parentRoot;
+				}
+				const attrs = element[PropertySymbol.attributesMap];
+				if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+					const id = attrs[PropertySymbol.getAttributeValue]('id');
+					if (id) {
+						element[PropertySymbol.addIdentifierToWindow](id);
+					}
+				}
+			} else {
+				const parentRoot = parent[PropertySymbol.rootNode];
+				if (parentRoot !== null) {
+					element[PropertySymbol.rootNode] = parentRoot;
+				}
+			}
+			return;
+		}
+		parent[PropertySymbol.appendChild](element, true);
+	}
+
+	/**
+	 * Finalizes a start tag after attributes have been parsed.
 	 *
-	 * @param attributeString Attribute string.
 	 * @param isSelfClosed Is self closed.
 	 */
-	private parseEndOfStartTag(attributeString: string, isSelfClosed: boolean): void {
-		if (
-			attributeString &&
-			(!this.documentStructure ||
-				this.nextElement !== this.documentStructure.nodes.head ||
-				this.documentStructure.level < HTMLDocumentStructureLevelEnum.body)
-		) {
-			const attributeRegexp = new RegExp(ATTRIBUTE_REGEXP);
-			let attributeMatch: RegExpExecArray | null;
-
-			while ((attributeMatch = attributeRegexp.exec(attributeString))) {
-				if (
-					(attributeMatch[1] && attributeMatch[2]) ||
-					(attributeMatch[3] && attributeMatch[5] === '"') ||
-					(attributeMatch[6] && attributeMatch[8] === "'") ||
-					attributeMatch[9]
-				) {
-					// Valid attribute name and value.
-					const name =
-						attributeMatch[1] || attributeMatch[3] || attributeMatch[6] || attributeMatch[9] || '';
-					const rawValue = attributeMatch[2] || attributeMatch[4] || attributeMatch[7] || '';
-					const value = rawValue ? XMLEncodeUtility.decodeHTMLAttributeValue(rawValue) : '';
-					const attributes = this.nextElement![PropertySymbol.attributes];
-
-					if (this.nextElement![PropertySymbol.namespaceURI] === NamespaceURI.svg) {
-						const nameParts = name.split(':');
-						let namespaceURI = null;
-
-						// In the SVG namespace, the attribute "xmlns" should be set to the "http://www.w3.org/2000/xmlns/" namespace and "xlink" to the "http://www.w3.org/1999/xlink" namespace.
-						switch (nameParts[0]) {
-							case 'xmlns':
-								namespaceURI =
-									!nameParts[1] || nameParts[1] === 'xlink' ? NamespaceURI.xmlns : null;
-								break;
-							case 'xlink':
-								namespaceURI = NamespaceURI.xlink;
-								break;
-						}
-
-						if (!attributes.getNamedItemNS(namespaceURI, nameParts[1] ?? name)) {
-							const attribute = NodeFactory.createNode(this.rootDocument!, this.window.Attr);
-
-							attribute[PropertySymbol.namespaceURI] = namespaceURI;
-							attribute[PropertySymbol.name] = name;
-							attribute[PropertySymbol.localName] =
-								namespaceURI && nameParts[1] ? nameParts[1] : name;
-							attribute[PropertySymbol.prefix] = namespaceURI && nameParts[1] ? nameParts[0] : null;
-							attribute[PropertySymbol.value] = value;
-
-							attributes[PropertySymbol.setNamedItem](attribute);
-						}
-					} else if (!attributes.getNamedItem(name)) {
-						const attributeItem = this.rootDocument!.createAttribute(name);
-						attributeItem[PropertySymbol.value] = value;
-						attributes[PropertySymbol.setNamedItem](attributeItem);
-					}
-
-					this.startTagIndex += attributeMatch[0].length;
-				} else if (
-					!attributeMatch[1] &&
-					((attributeMatch[3] && !attributeMatch[5]) || (attributeMatch[6] && !attributeMatch[8]))
-				) {
-					// End attribute apostrophe is missing (e.g. "attr='value" or 'attr="value').
-					// We should continue to the next end of start tag match.
-					return;
-				}
-			}
-		}
-
-		const tagName = this.nextElement![PropertySymbol.tagName]!;
-		const lowerTagName = tagName.toLowerCase();
+	private finishStartTag(isSelfClosed: boolean): void {
+		const nextElement = this.nextElement!;
+		const tagName = nextElement[PropertySymbol.tagName]!;
+		const lowerTagName = nextElement[PropertySymbol.localName]!;
 		const config = HTMLElementConfig[lowerTagName];
-		let previousCurrentNode: Node | null = null;
+		const initialParentLower = (<Element>this.currentNode)[PropertySymbol.localName];
+		const initialParentConfig = initialParentLower ? HTMLElementConfig[initialParentLower] : null;
 
-		while (previousCurrentNode !== this.rootNode) {
-			const parentLowerTagName = (<Element>this.currentNode)[PropertySymbol.tagName]?.toLowerCase();
-			const parentConfig = parentLowerTagName ? HTMLElementConfig[parentLowerTagName] : null;
+		if (
+			config?.contentModel !== undefined ||
+			initialParentConfig?.contentModel !== undefined ||
+			config?.permittedParents !== undefined
+		) {
+			let previousCurrentNode: Node | null = null;
 
-			if (previousCurrentNode === this.currentNode) {
-				throw new Error(
-					'Failed to parse HTML: The parser is stuck in an infinite loop. Please report this issue.'
-				);
-			}
+			while (previousCurrentNode !== this.rootNode) {
+				const parentLowerTagName = (<Element>this.currentNode)[PropertySymbol.localName];
+				const parentConfig = parentLowerTagName ? HTMLElementConfig[parentLowerTagName] : null;
 
-			previousCurrentNode = this.currentNode;
-
-			// Some elements are not allowed to be nested (e.g. "<a><a></a></a>" is not allowed.).
-			// Therefore we need to auto-close tags with the same name matching the config, so that it become valid (e.g. "<a></a><a></a>").
-			if (
-				(config?.contentModel === HTMLElementConfigContentModelEnum.noFirstLevelSelfDescendants &&
-					this.tagNameStack[this.tagNameStack.length - 1] === tagName) ||
-				parentConfig?.contentModel === HTMLElementConfigContentModelEnum.textOrComments ||
-				(parentConfig?.contentModel ===
-					HTMLElementConfigContentModelEnum.noForbiddenFirstLevelDescendants &&
-					parentConfig?.forbiddenDescendants?.includes(lowerTagName)) ||
-				(parentConfig?.contentModel === HTMLElementConfigContentModelEnum.permittedDescendants &&
-					!parentConfig?.permittedDescendants?.includes(lowerTagName) &&
-					(!config ||
-						!config.addPermittedParent ||
-						(HTMLElementConfig[config.addPermittedParent].permittedParents &&
-							!HTMLElementConfig[config.addPermittedParent!].permittedParents!.includes(
-								parentLowerTagName!
-							)) ||
-						(HTMLElementConfig[config.addPermittedParent].permittedDescendants &&
-							!HTMLElementConfig[config.addPermittedParent!].permittedDescendants!.includes(
-								lowerTagName
-							))))
-			) {
-				// We need to move forbidden elements inside <table> outside of the table if possible.
-				// E.g. "<table><div><tr><td></td></tr></div></table>"" should become "<div></div><table><tbody><tr><td></td></tr></tbody></table>" (<tbody> is added as <tr> has addPermittedParent as config).
-				if (
-					parentConfig?.contentModel === HTMLElementConfigContentModelEnum.permittedDescendants &&
-					parentConfig.moveForbiddenDescendant &&
-					!parentConfig.moveForbiddenDescendant.exclude.includes(lowerTagName)
-				) {
-					// We add the element before the first element that is not forbidden.
-					let before: Node | null = this.currentNode;
-					while (before) {
-						if (
-							!before.parentNode ||
-							!HTMLElementConfig[(<Element>before.parentNode)[PropertySymbol.localName]!]
-								?.permittedDescendants ||
-							HTMLElementConfig[
-								(<Element>before.parentNode)[PropertySymbol.localName]!
-							]?.permittedDescendants?.includes(lowerTagName)
-						) {
-							break;
-						} else {
-							before = before.parentNode;
-						}
-					}
-					if (before && before.parentNode) {
-						before.parentNode.insertBefore(this.nextElement!, before);
-					} else {
-						// If there is no element that is not forbidden, we append the element
-						before!.appendChild(this.nextElement!);
-					}
-					this.startTagIndex = this.markupRegExp!.lastIndex;
-					this.readState = MarkupReadStateEnum.any;
-					return;
+				if (previousCurrentNode === this.currentNode) {
+					throw new Error(
+						'Failed to parse HTML: The parser is stuck in an infinite loop. Please report this issue.'
+					);
 				}
-				// This will close the current node
-				// E.g. "<a><a></a></a>" will become "<a></a><a></a>"
-				this.nodeStack.pop();
-				this.tagNameStack.pop();
-				this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
-			} else if (
-				config?.contentModel === HTMLElementConfigContentModelEnum.noSelfDescendants &&
-				this.tagNameStack.includes(tagName)
-			) {
-				while (this.currentNode !== this.rootNode) {
-					if ((<Element>this.currentNode)[PropertySymbol.tagName] === tagName) {
-						this.nodeStack.pop();
-						this.tagNameStack.pop();
-						this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
-						break;
+
+				previousCurrentNode = this.currentNode;
+
+				// Some elements are not allowed to be nested (e.g. "<a><a></a></a>" is not allowed.).
+				// Therefore we need to auto-close tags with the same name matching the config, so that it become valid (e.g. "<a></a><a></a>").
+				if (
+					(config?.contentModel === HTMLElementConfigContentModelEnum.noFirstLevelSelfDescendants &&
+						this.tagNameStack[this.tagNameStack.length - 1] === tagName) ||
+					parentConfig?.contentModel === HTMLElementConfigContentModelEnum.textOrComments ||
+					(parentConfig?.contentModel ===
+						HTMLElementConfigContentModelEnum.noForbiddenFirstLevelDescendants &&
+						parentConfig?.forbiddenDescendants?.includes(lowerTagName)) ||
+					(parentConfig?.contentModel === HTMLElementConfigContentModelEnum.permittedDescendants &&
+						!parentConfig?.permittedDescendants?.includes(lowerTagName) &&
+						(!config ||
+							!config.addPermittedParent ||
+							(HTMLElementConfig[config.addPermittedParent].permittedParents &&
+								!HTMLElementConfig[config.addPermittedParent!].permittedParents!.includes(
+									parentLowerTagName!
+								)) ||
+							(HTMLElementConfig[config.addPermittedParent].permittedDescendants &&
+								!HTMLElementConfig[config.addPermittedParent!].permittedDescendants!.includes(
+									lowerTagName
+								))))
+				) {
+					// We need to move forbidden elements inside <table> outside of the table if possible.
+					// E.g. "<table><div><tr><td></td></tr></div></table>"" should become "<div></div><table><tbody><tr><td></td></tr></tbody></table>" (<tbody> is added as <tr> has addPermittedParent as config).
+					if (
+						parentConfig?.contentModel === HTMLElementConfigContentModelEnum.permittedDescendants &&
+						parentConfig.moveForbiddenDescendant &&
+						!parentConfig.moveForbiddenDescendant.exclude.includes(lowerTagName)
+					) {
+						// We add the element before the first element that is not forbidden.
+						let before: Node | null = this.currentNode;
+						while (before) {
+							if (
+								!before[PropertySymbol.parentNode] ||
+								!HTMLElementConfig[
+									(<Element>before[PropertySymbol.parentNode])[PropertySymbol.localName]!
+								]?.permittedDescendants ||
+								HTMLElementConfig[
+									(<Element>before[PropertySymbol.parentNode])[PropertySymbol.localName]!
+								]?.permittedDescendants?.includes(lowerTagName)
+							) {
+								break;
+							} else {
+								before = before[PropertySymbol.parentNode];
+							}
+						}
+						if (before && before[PropertySymbol.parentNode]) {
+							before[PropertySymbol.parentNode].insertBefore(nextElement, before);
+						} else {
+							// If there is no element that is not forbidden, we append the element
+							before!.appendChild(nextElement);
+						}
+						this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
+						return;
 					}
+					// This will close the current node
+					// E.g. "<a><a></a></a>" will become "<a></a><a></a>"
 					this.nodeStack.pop();
 					this.tagNameStack.pop();
 					this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
-				}
-			} else if (
-				!this.isTemplateDocumentFragment &&
-				config?.permittedParents &&
-				!config.permittedParents.includes(parentLowerTagName!)
-			) {
-				// <thead>, <tbody> and <tfoot> are only allowed as children of <table>.
-				// <tr> is only allowed as a child of <table>, <thead>, <tbody> and <tfoot>.
-				// <tbody> should be added automatically when <tr> is added directly to the table.
-				if (
-					!config.addPermittedParent ||
-					(HTMLElementConfig[config.addPermittedParent].permittedParents &&
-						!HTMLElementConfig[config.addPermittedParent].permittedParents!.includes(
-							parentLowerTagName!
-						)) ||
-					(HTMLElementConfig[config.addPermittedParent].permittedDescendants &&
-						!HTMLElementConfig[config.addPermittedParent].permittedDescendants!.includes(
-							lowerTagName
-						))
+				} else if (
+					config?.contentModel === HTMLElementConfigContentModelEnum.noSelfDescendants &&
+					this.tagNameStack.includes(tagName)
 				) {
-					this.readState = MarkupReadStateEnum.any;
-					this.startTagIndex = this.markupRegExp!.lastIndex;
-					return;
+					while (this.currentNode !== this.rootNode) {
+						if ((<Element>this.currentNode)[PropertySymbol.tagName] === tagName) {
+							this.nodeStack.pop();
+							this.tagNameStack.pop();
+							this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
+							break;
+						}
+						this.nodeStack.pop();
+						this.tagNameStack.pop();
+						this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
+					}
+				} else if (
+					!this.isTemplateDocumentFragment &&
+					config?.permittedParents &&
+					!config.permittedParents.includes(parentLowerTagName!)
+				) {
+					// <thead>, <tbody> and <tfoot> are only allowed as children of <table>.
+					// <tr> is only allowed as a child of <table>, <thead>, <tbody> and <tfoot>.
+					// <tbody> should be added automatically when <tr> is added directly to the table.
+					if (
+						!config.addPermittedParent ||
+						(HTMLElementConfig[config.addPermittedParent].permittedParents &&
+							!HTMLElementConfig[config.addPermittedParent].permittedParents!.includes(
+								parentLowerTagName!
+							)) ||
+						(HTMLElementConfig[config.addPermittedParent].permittedDescendants &&
+							!HTMLElementConfig[config.addPermittedParent].permittedDescendants!.includes(
+								lowerTagName
+							))
+					) {
+						this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
+						return;
+					}
+
+					const permittedParent = this.rootDocument!.createElement(config.addPermittedParent);
+
+					this.fastAppendElement(this.currentNode!, permittedParent);
+					this.nodeStack.push(permittedParent);
+					this.tagNameStack.push(permittedParent[PropertySymbol.tagName]);
+					this.currentNode = permittedParent;
+				} else {
+					break;
 				}
-
-				const permittedParent = this.rootDocument!.createElement(config.addPermittedParent);
-
-				this.currentNode![PropertySymbol.appendChild](permittedParent, true);
-				this.nodeStack.push(permittedParent);
-				this.tagNameStack.push(permittedParent[PropertySymbol.tagName]);
-				this.currentNode = permittedParent;
-			} else {
-				break;
 			}
 		}
 
@@ -596,15 +1041,14 @@ export default class HTMLParser {
 		if (this.documentStructure) {
 			const { documentElement, head, body } = this.documentStructure.nodes;
 			const level = this.documentStructure.level;
-			// Appends the new node to its parent and sets is as current node.
 
 			// Raw text elements (e.g. <script>) should be appended after the raw text has been added as content to the element.
 			// <html>, <head> and <body> are special elements with context constraints. They are already available in the document.
 			if (
 				(!config || config.contentModel !== HTMLElementConfigContentModelEnum.rawText) &&
-				this.nextElement !== documentElement &&
-				this.nextElement !== head &&
-				this.nextElement !== body
+				nextElement !== documentElement &&
+				nextElement !== head &&
+				nextElement !== body
 			) {
 				// When parser mode is "htmlDocument", any element added directly to the document or document element should be added to the body.
 				if (
@@ -616,27 +1060,26 @@ export default class HTMLParser {
 					if (level < HTMLDocumentStructureLevelEnum.body) {
 						this.documentStructure.level = HTMLDocumentStructureLevelEnum.afterBody;
 					}
-					body[PropertySymbol.appendChild](this.nextElement!, true);
+					this.fastAppendElement(body, nextElement);
 				} else {
-					this.currentNode![PropertySymbol.appendChild](this.nextElement!, true);
+					this.fastAppendElement(this.currentNode!, nextElement);
 				}
 			}
 		} else {
-			this.currentNode![PropertySymbol.appendChild](this.nextElement!, true);
+			this.fastAppendElement(this.currentNode!, nextElement);
 		}
 
 		// Sets the new element as the current node.
-
 		if (
 			!this.documentStructure ||
-			this.nextElement !== this.documentStructure.nodes.body ||
+			nextElement !== this.documentStructure.nodes.body ||
 			this.documentStructure.level <= HTMLDocumentStructureLevelEnum.body
 		) {
-			this.currentNode = this.nextElement;
-			this.nodeStack.push(this.currentNode!);
+			this.currentNode = nextElement;
+			this.nodeStack.push(nextElement);
 			this.tagNameStack.push(tagName);
 
-			if (this.documentStructure && this.nextElement === this.documentStructure.nodes.body) {
+			if (this.documentStructure && nextElement === this.documentStructure.nodes.body) {
 				this.documentStructure.level = HTMLDocumentStructureLevelEnum.afterBody;
 			}
 
@@ -645,13 +1088,12 @@ export default class HTMLParser {
 			// "/>" will be ignored in the HTML namespace.
 			if (
 				config?.contentModel === HTMLElementConfigContentModelEnum.noDescendants ||
-				(isSelfClosed &&
-					(<Element>this.currentNode)[PropertySymbol.namespaceURI] === NamespaceURI.svg)
+				(isSelfClosed && nextElement[PropertySymbol.namespaceURI] === NamespaceURI.svg)
 			) {
 				this.nodeStack.pop();
 				this.tagNameStack.pop();
 				this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
-				this.readState = MarkupReadStateEnum.any;
+				this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 			} else {
 				// We will set the read state to "rawText" for raw text elements such as <script> and <style> elements.
 				this.readState =
@@ -660,10 +1102,8 @@ export default class HTMLParser {
 						: MarkupReadStateEnum.any;
 			}
 		} else {
-			this.readState = MarkupReadStateEnum.any;
+			this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 		}
-
-		this.startTagIndex = this.markupRegExp!.lastIndex;
 	}
 
 	/**
@@ -677,13 +1117,22 @@ export default class HTMLParser {
 			(<Element>this.currentNode)[PropertySymbol.namespaceURI] === NamespaceURI.html
 				? StringUtility.asciiUpperCase(tagName)
 				: SVGElementConfig[StringUtility.asciiLowerCase(tagName)]?.localName || tagName;
+
+		const stackLen = this.tagNameStack.length;
+		if (stackLen > 0 && this.tagNameStack[stackLen - 1] === name) {
+			this.nodeStack.pop();
+			this.tagNameStack.pop();
+			this.currentNode = this.nodeStack[stackLen - 2] || this.rootNode;
+			return;
+		}
+
 		const index = this.tagNameStack.lastIndexOf(name);
 
 		// We close all tags up until the first tag that matches the end tag.
 		if (index !== -1) {
-			this.nodeStack.splice(index, this.nodeStack.length - index);
-			this.tagNameStack.splice(index, this.tagNameStack.length - index);
-			this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
+			this.nodeStack.length = index;
+			this.tagNameStack.length = index;
+			this.currentNode = this.nodeStack[index - 1] || this.rootNode;
 		}
 	}
 
@@ -720,7 +1169,7 @@ export default class HTMLParser {
 			this.currentNode![PropertySymbol.appendChild](commentNode, true);
 		}
 
-		this.readState = MarkupReadStateEnum.any;
+		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 	}
 
 	/**
@@ -768,7 +1217,7 @@ export default class HTMLParser {
 			}
 		}
 
-		this.readState = MarkupReadStateEnum.any;
+		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 	}
 
 	/**
@@ -804,10 +1253,9 @@ export default class HTMLParser {
 		this.nodeStack.pop();
 		this.tagNameStack.pop();
 		this.currentNode = this.nodeStack[this.nodeStack.length - 1] || this.rootNode;
-		this.readState = MarkupReadStateEnum.any;
+		this.readState = <MarkupReadStateEnum>MarkupReadStateEnum.any;
 
 		// Appends the raw text element to its parent.
-
 		if (this.documentStructure) {
 			const { documentElement, body } = this.documentStructure.nodes;
 
@@ -829,9 +1277,10 @@ export default class HTMLParser {
 	 * Creates an element or returns a reference to it.
 	 *
 	 * @param tagName Tag name.
+	 * @param hasUpper
 	 */
-	private getStartTagElement(tagName: string): Element | null {
-		const lowerTagName = StringUtility.asciiLowerCase(tagName);
+	private getStartTagElement(tagName: string, hasUpper = true): Element | null {
+		const lowerTagName = hasUpper ? StringUtility.asciiLowerCase(tagName) : tagName;
 
 		// NamespaceURI is inherited from the parent element.
 		const namespaceURI = (<Element>this.currentNode)[PropertySymbol.namespaceURI];
@@ -848,37 +1297,31 @@ export default class HTMLParser {
 			);
 		}
 
-		// New element.
-		switch (lowerTagName) {
-			case 'html':
-				if (!this.documentStructure) {
-					return null;
-				}
-				if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.documentElement) {
-					this.documentStructure.level = HTMLDocumentStructureLevelEnum.documentElement;
-				}
-				return this.documentStructure.nodes.documentElement ?? null;
-			case 'head':
-				if (!this.documentStructure) {
-					return null;
-				}
-				if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.head) {
-					this.documentStructure.level = HTMLDocumentStructureLevelEnum.head;
-				} else if (this.documentStructure.level === HTMLDocumentStructureLevelEnum.head) {
-					this.documentStructure.level = HTMLDocumentStructureLevelEnum.additionalHeadWithoutBody;
-				}
-				return this.documentStructure.nodes.head ?? null;
-			case 'body':
-				if (!this.documentStructure) {
-					return null;
-				}
-				if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.body) {
-					this.documentStructure.level = HTMLDocumentStructureLevelEnum.body;
-				}
-				return this.documentStructure.nodes.body ?? null;
-			default:
-				return this.rootDocument!.createElementNS(NamespaceURI.html, lowerTagName);
+		if (this.documentStructure) {
+			switch (lowerTagName) {
+				case 'html':
+					if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.documentElement) {
+						this.documentStructure.level = HTMLDocumentStructureLevelEnum.documentElement;
+					}
+					return this.documentStructure.nodes.documentElement ?? null;
+				case 'head':
+					if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.head) {
+						this.documentStructure.level = HTMLDocumentStructureLevelEnum.head;
+					} else if (this.documentStructure.level === HTMLDocumentStructureLevelEnum.head) {
+						this.documentStructure.level = HTMLDocumentStructureLevelEnum.additionalHeadWithoutBody;
+					}
+					return this.documentStructure.nodes.head ?? null;
+				case 'body':
+					if (this.documentStructure.level < HTMLDocumentStructureLevelEnum.body) {
+						this.documentStructure.level = HTMLDocumentStructureLevelEnum.body;
+					}
+					return this.documentStructure.nodes.body ?? null;
+			}
+		} else if (lowerTagName === 'html' || lowerTagName === 'head' || lowerTagName === 'body') {
+			return null;
 		}
+
+		return this.rootDocument!.createElement(lowerTagName);
 	}
 
 	/**

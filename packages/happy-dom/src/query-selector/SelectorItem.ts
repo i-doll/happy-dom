@@ -7,8 +7,93 @@ import type ISelectorMatch from './ISelectorMatch.js';
 import type ISelectorPseudo from './ISelectorPseudo.js';
 import type DocumentFragment from '../nodes/document-fragment/DocumentFragment.js';
 import NodeTypeEnum from '../nodes/node/NodeTypeEnum.js';
+import NamespaceURI from '../config/NamespaceURI.js';
 import type ShadowRoot from '../nodes/shadow-root/ShadowRoot.js';
 import type { TGlobalMatchFunction } from './TGlobalMatchFunction.js';
+
+const SIBLING_INDEX_CACHE = new WeakMap<
+	Element[],
+	{ len: number; first: Element; last: Element; map: Map<Element, number> }
+>();
+
+/**
+ * O(1) amortized indexOf for large sibling arrays (e.g. 250+ table rows under :nth-child).
+ * @param parentChildren
+ * @param element
+ */
+function getSiblingIndex(parentChildren: Element[], element: Element): number {
+	const len = parentChildren.length;
+	if (len < 32) {
+		return parentChildren.indexOf(element);
+	}
+	let cached = SIBLING_INDEX_CACHE.get(parentChildren);
+	if (
+		!cached ||
+		cached.len !== len ||
+		cached.first !== parentChildren[0] ||
+		cached.last !== parentChildren[len - 1]
+	) {
+		const map = new Map<Element, number>();
+		for (let i = 0; i < len; i++) {
+			map.set(parentChildren[i], i);
+		}
+		cached = { len, first: parentChildren[0], last: parentChildren[len - 1], map };
+		SIBLING_INDEX_CACHE.set(parentChildren, cached);
+	}
+	const idx = cached.map.get(element);
+	if (idx !== undefined && parentChildren[idx] === element) {
+		return idx;
+	}
+	// Array was mutated in-place without changing length/first/last; rebuild once
+	const map = new Map<Element, number>();
+	for (let i = 0; i < len; i++) {
+		map.set(parentChildren[i], i);
+	}
+	cached.map = map;
+	const rebuilt = map.get(element);
+	return rebuilt !== undefined ? rebuilt : -1;
+}
+
+/**
+ * ASCII whitespace check for class attribute token matching.
+ * Matches /[\t\f\n\r ]/.
+ *
+ * @param c Char code.
+ * @returns True if whitespace.
+ */
+function isClassWhitespace(c: number): boolean {
+	return c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
+}
+
+/**
+ * Zero-allocation check for whether a whitespace-delimited class string contains a token.
+ *
+ * @param classValue Class attribute value.
+ * @param token Class name token.
+ * @returns True if token is present.
+ */
+export function hasClassToken(classValue: string, token: string): boolean {
+	if (classValue === token) {
+		return token.length > 0;
+	}
+	const tokenLen = token.length;
+	const valLen = classValue.length;
+	if (tokenLen === 0 || valLen <= tokenLen) {
+		return false;
+	}
+	let idx = classValue.indexOf(token);
+	while (idx !== -1) {
+		const afterIdx = idx + tokenLen;
+		if (
+			(idx === 0 || isClassWhitespace(classValue.charCodeAt(idx - 1))) &&
+			(afterIdx === valLen || isClassWhitespace(classValue.charCodeAt(afterIdx)))
+		) {
+			return true;
+		}
+		idx = classValue.indexOf(token, idx + 1);
+	}
+	return false;
+}
 
 /**
  * Selector item.
@@ -70,93 +155,189 @@ export default class SelectorItem {
 		element: Element | ShadowRoot,
 		ignoreErrors?: boolean
 	): ISelectorMatch | null {
+		const priorityWeight = this.matchWeight(scope, element, ignoreErrors);
+		return priorityWeight === -1 ? null : { priorityWeight };
+	}
+
+	/**
+	 * Zero-allocation selector match returning priority weight, or -1 if it does not match.
+	 *
+	 * @param scope Scope.
+	 * @param element HTML element or ShadowRoot.
+	 * @param [ignoreErrors] Ignores errors.
+	 * @returns Priority weight (>= 0) on match, or -1 on mismatch.
+	 */
+	public matchWeight(
+		scope: Element | DocumentFragment | null,
+		element: Element | ShadowRoot,
+		ignoreErrors?: boolean
+	): number {
+		if (this.isPseudoElement) {
+			return -1;
+		}
+
+		if (element[PropertySymbol.nodeType] === NodeTypeEnum.documentFragmentNode) {
+			element = (<ShadowRoot>element)[PropertySymbol.host]!;
+			if (!element) {
+				return -1;
+			}
+		}
+
 		let priorityWeight = 0;
 
-		if (this.isPseudoElement) {
-			return null;
-		}
-
-		element = <Element>(
-			(element[PropertySymbol.nodeType] === NodeTypeEnum.documentFragmentNode
-				? (<ShadowRoot>element).host!
-				: element)
-		);
-
-		if (!element) {
-			return null;
-		}
-
 		// Tag name match
-		if (this.tagName) {
-			if (this.tagName !== '*' && this.tagName !== element[PropertySymbol.tagName]!.toUpperCase()) {
-				return null;
+		const tagName = this.tagName;
+		if (tagName !== null) {
+			if (tagName !== '*') {
+				const elTag = (<Element>element)[PropertySymbol.tagName]!;
+				if (
+					elTag !== tagName &&
+					((<Element>element)[PropertySymbol.namespaceURI] === NamespaceURI.html ||
+						elTag.toUpperCase() !== tagName)
+				) {
+					return -1;
+				}
 			}
 			priorityWeight += 1;
 		}
 
 		// ID Match
-		if (this.id) {
-			if (this.id !== element.id) {
-				return null;
+		const id = this.id;
+		if (id !== null) {
+			const attrs = (<Element>element)[PropertySymbol.attributesMap];
+			if (attrs === null) {
+				return -1;
+			}
+			const idEntry = attrs[PropertySymbol.attrHasNamespaced]
+				? attrs.getNamedItem('id')
+				: attrs[PropertySymbol.attrItems]?.get('id');
+			const idVal =
+				typeof idEntry === 'string' ? idEntry : idEntry ? idEntry[PropertySymbol.value] : null;
+			if (idVal !== id) {
+				return -1;
 			}
 			priorityWeight += 100;
 		}
 
-		// Class match
-		if (this.classNames) {
-			const result = this.matchClass(element);
-			if (!result) {
-				return null;
+		// Class match (zero-allocation direct check on class attribute)
+		const classNames = this.classNames;
+		if (classNames !== null) {
+			const attrs = (<Element>element)[PropertySymbol.attributesMap];
+			if (attrs === null) {
+				return -1;
 			}
-			priorityWeight += result.priorityWeight;
+			const classEntry = attrs[PropertySymbol.attrHasNamespaced]
+				? attrs.getNamedItem('class')
+				: attrs[PropertySymbol.attrItems]?.get('class');
+			const classValue =
+				typeof classEntry === 'string'
+					? classEntry
+					: classEntry
+						? classEntry[PropertySymbol.value]
+						: null;
+			if (!classValue) {
+				return -1;
+			}
+			const classLen = classNames.length;
+			if (classLen === 1) {
+				if (!hasClassToken(classValue, classNames[0])) {
+					return -1;
+				}
+				priorityWeight += 10;
+			} else {
+				for (let i = 0; i < classLen; i++) {
+					if (!hasClassToken(classValue, classNames[i])) {
+						return -1;
+					}
+					priorityWeight += 10;
+				}
+			}
 		}
 
 		// Attribute match
-		if (this.attributes) {
-			const result = this.matchAttributes(element);
-			if (!result) {
-				return null;
+		const attributes = this.attributes;
+		if (attributes !== null) {
+			const attrs = (<Element>element)[PropertySymbol.attributesMap];
+			if (attrs === null) {
+				return -1;
 			}
-			priorityWeight += result.priorityWeight;
+			const attrItems = attrs[PropertySymbol.attrItems];
+			if (!attrItems || attrItems.size === 0) {
+				return -1;
+			}
+			const isNamespaced = attrs[PropertySymbol.attrHasNamespaced];
+			for (let i = 0, max = attributes.length; i < max; i++) {
+				const attribute = attributes[i];
+				let attrVal: string | null;
+				if (isNamespaced) {
+					const found = attrs.getNamedItem(attribute.name);
+					if (!found) {
+						return -1;
+					}
+					attrVal = found[PropertySymbol.value];
+				} else {
+					const entry = attrItems.get(attribute.name);
+					if (entry !== undefined) {
+						attrVal = typeof entry === 'string' ? entry : entry[PropertySymbol.value];
+					} else {
+						attrVal = attrs[PropertySymbol.getAttributeValue](attribute.name);
+						if (attrVal === null) {
+							return -1;
+						}
+					}
+				}
+
+				priorityWeight += 10;
+
+				if (attribute.value !== null) {
+					if (
+						attrVal === null ||
+						(attribute.regExp ? !attribute.regExp.test(attrVal) : attribute.value !== attrVal)
+					) {
+						return -1;
+					}
+				}
+			}
 		}
 
 		// Pseudo match
-		if (this.pseudos) {
-			const result = this.matchPseudo(scope, element, ignoreErrors);
-			if (!result) {
-				return null;
+		if (this.pseudos !== null) {
+			const pseudoWeight = this.matchPseudoWeight(scope, <Element>element, ignoreErrors);
+			if (pseudoWeight === -1) {
+				return -1;
 			}
-			priorityWeight += result.priorityWeight;
+			priorityWeight += pseudoWeight;
 		}
 
-		return { priorityWeight };
+		return priorityWeight;
 	}
 
 	/**
-	 * Matches a pseudo selector.
+	 * Matches a pseudo selector, returning priorityWeight or -1.
 	 *
 	 * @param scope Scope.
 	 * @param element Element.
 	 * @param [ignoreErrors] Ignores errors.
-	 * @returns Result.
+	 * @returns Priority weight or -1.
 	 */
-	private matchPseudo(
+	private matchPseudoWeight(
 		scope: Element | DocumentFragment | null,
 		element: Element,
 		ignoreErrors?: boolean
-	): ISelectorMatch | null {
-		const parent = <Element>element[PropertySymbol.parentNode];
-		const parentChildren = element[PropertySymbol.parentNode]
-			? (<Element>element[PropertySymbol.parentNode])[PropertySymbol.elementArray]
-			: [];
-
-		if (!this.pseudos) {
-			return { priorityWeight: 0 };
+	): number {
+		const pseudos = this.pseudos;
+		if (!pseudos) {
+			return 0;
 		}
+
+		const parent = <Element>element[PropertySymbol.parentNode];
+		const parentChildren = parent ? parent[PropertySymbol.elementArray] : null;
 
 		let priorityWeight = 0;
 
-		for (const pseudo of this.pseudos) {
+		for (let i = 0, max = pseudos.length; i < max; i++) {
+			const pseudo = pseudos[i];
+
 			// Validation
 			switch (pseudo.name) {
 				case 'not':
@@ -169,7 +350,7 @@ export default class SelectorItem {
 				case 'host-context':
 					if (!pseudo.arguments) {
 						if (ignoreErrors) {
-							return null;
+							return -1;
 						}
 						throw new element[PropertySymbol.window].DOMException(
 							`Failed to execute 'matches' on '${
@@ -193,312 +374,271 @@ export default class SelectorItem {
 					case 'nth-of-type':
 					case 'nth-last-child':
 					case 'nth-last-of-type':
-						return null;
+						return -1;
 				}
 			}
 
-			const selectorMatch = this.matchPseudoItem(
+			const itemWeight = this.matchPseudoItemWeight(
 				scope,
 				element,
-				parentChildren,
+				parentChildren!,
 				pseudo,
 				ignoreErrors
 			);
 
-			if (!selectorMatch) {
-				return null;
+			if (itemWeight === -1) {
+				return -1;
 			}
 
-			priorityWeight += selectorMatch.priorityWeight;
+			priorityWeight += itemWeight;
 		}
 
-		return { priorityWeight };
+		return priorityWeight;
 	}
 
 	/**
-	 * Matches a pseudo selector.
+	 * Matches a single pseudo selector item, returning priority weight or -1.
 	 *
 	 * @param scope Scope.
 	 * @param element Element.
 	 * @param parentChildren Parent children.
 	 * @param pseudo Pseudo.
 	 * @param [ignoreErrors] Ignores errors.
+	 * @returns Priority weight or -1.
 	 */
-	private matchPseudoItem(
+	private matchPseudoItemWeight(
 		scope: Element | DocumentFragment | null,
 		element: Element,
 		parentChildren: Element[],
 		pseudo: ISelectorPseudo,
 		ignoreErrors?: boolean
-	): ISelectorMatch | null {
-		const root = this.getRootElement(scope);
+	): number {
 		switch (pseudo.name) {
 			case 'first-child':
-				return parentChildren[0] === element ? { priorityWeight: 10 } : null;
+				return parentChildren[0] === element ? 10 : -1;
 			case 'last-child':
-				return parentChildren.length && parentChildren[parentChildren.length - 1] === element
-					? { priorityWeight: 10 }
-					: null;
+				return parentChildren.length > 0 && parentChildren[parentChildren.length - 1] === element
+					? 10
+					: -1;
 			case 'only-child':
-				return parentChildren.length === 1 && parentChildren[0] === element
-					? { priorityWeight: 10 }
-					: null;
-			case 'first-of-type':
-				for (const child of parentChildren) {
-					if (child[PropertySymbol.tagName] === element[PropertySymbol.tagName]) {
-						return child === element ? { priorityWeight: 10 } : null;
+				return parentChildren.length === 1 && parentChildren[0] === element ? 10 : -1;
+			case 'first-of-type': {
+				const tag = element[PropertySymbol.tagName];
+				for (let i = 0, max = parentChildren.length; i < max; i++) {
+					const child = parentChildren[i];
+					if (child[PropertySymbol.tagName] === tag) {
+						return child === element ? 10 : -1;
 					}
 				}
-				return null;
-			case 'last-of-type':
+				return -1;
+			}
+			case 'last-of-type': {
+				const tag = element[PropertySymbol.tagName];
 				for (let i = parentChildren.length - 1; i >= 0; i--) {
 					const child = parentChildren[i];
-					if (child[PropertySymbol.tagName] === element[PropertySymbol.tagName]) {
-						return child === element ? { priorityWeight: 10 } : null;
+					if (child[PropertySymbol.tagName] === tag) {
+						return child === element ? 10 : -1;
 					}
 				}
-				return null;
-			case 'only-of-type':
+				return -1;
+			}
+			case 'only-of-type': {
+				const tag = element[PropertySymbol.tagName];
 				let isFound = false;
-				for (const child of parentChildren) {
-					if (child[PropertySymbol.tagName] === element[PropertySymbol.tagName]) {
+				for (let i = 0, max = parentChildren.length; i < max; i++) {
+					const child = parentChildren[i];
+					if (child[PropertySymbol.tagName] === tag) {
 						if (isFound || child !== element) {
-							return null;
+							return -1;
 						}
 						isFound = true;
 					}
 				}
-				return isFound ? { priorityWeight: 10 } : null;
+				return isFound ? 10 : -1;
+			}
 			case 'checked':
 				return element[PropertySymbol.tagName] === 'INPUT' && (<HTMLInputElement>element).checked
-					? { priorityWeight: 10 }
-					: null;
+					? 10
+					: -1;
 			case 'disabled':
-				return 'disabled' in element && element.hasAttribute('disabled')
-					? { priorityWeight: 10 }
-					: null;
+				return 'disabled' in element && element.hasAttribute('disabled') ? 10 : -1;
 			case 'empty':
-				return !(<Element>element)[PropertySymbol.elementArray].length
-					? { priorityWeight: 10 }
-					: null;
-			case 'root':
-				return root && element === root ? { priorityWeight: 10 } : null;
+				return !element[PropertySymbol.elementArray].length ? 10 : -1;
+			case 'root': {
+				const root = this.getRootElement(scope);
+				return root && element === root ? 10 : -1;
+			}
 			case 'host':
 				if (pseudo.arguments) {
-					return element.shadowRoot &&
+					return element[PropertySymbol.shadowRoot] &&
 						this.globalMatchFunction(element, pseudo.arguments, { ignoreErrors: ignoreErrors })
-						? { priorityWeight: 10 }
-						: null;
+						? 10
+						: -1;
 				}
-				return element.shadowRoot ? { priorityWeight: 10 } : null;
+				return element[PropertySymbol.shadowRoot] ? 10 : -1;
 			case 'host-context':
-				return element.shadowRoot &&
+				return element[PropertySymbol.shadowRoot] &&
 					this.globalMatchFunction(element, pseudo.arguments!, { ignoreErrors: ignoreErrors })
-					? { priorityWeight: 10 }
-					: null;
-			case 'not':
-				for (const selectorItem of pseudo.selectorItems!) {
-					if (selectorItem.match(scope, element)) {
-						return null;
+					? 10
+					: -1;
+			case 'not': {
+				const items = pseudo.selectorItems!;
+				for (let i = 0, max = items.length; i < max; i++) {
+					if (items[i].matchWeight(scope, element) !== -1) {
+						return -1;
 					}
 				}
-				return { priorityWeight: 10 };
-			case 'nth-child':
-				let nthChildIndex = -1;
-				if (pseudo.selectorItems?.[0] && !pseudo.selectorItems[0].match(scope, element)) {
-					return null;
+				return 10;
+			}
+			case 'nth-child': {
+				const filter = pseudo.selectorItems?.[0];
+				if (!filter) {
+					const idx = getSiblingIndex(parentChildren, element);
+					return idx !== -1 && pseudo.nthFunction!(idx + 1) ? 10 : -1;
 				}
+				if (filter.matchWeight(scope, element) === -1) {
+					return -1;
+				}
+				let nthChildIndex = -1;
 				for (let i = 0, max = parentChildren.length; i < max; i++) {
-					if (
-						!pseudo.selectorItems?.[0] ||
-						pseudo.selectorItems![0].match(scope, parentChildren[i])
-					) {
+					if (filter.matchWeight(scope, parentChildren[i]) !== -1) {
 						nthChildIndex++;
 					}
 					if (parentChildren[i] === element) {
-						return nthChildIndex !== -1 && pseudo.nthFunction!(nthChildIndex + 1)
-							? { priorityWeight: 10 }
-							: null;
+						return nthChildIndex !== -1 && pseudo.nthFunction!(nthChildIndex + 1) ? 10 : -1;
 					}
 				}
-				return null;
-			case 'nth-of-type':
+				return -1;
+			}
+			case 'nth-of-type': {
+				const tag = element[PropertySymbol.tagName];
 				let nthOfTypeIndex = -1;
 				for (let i = 0, max = parentChildren.length; i < max; i++) {
-					if (parentChildren[i][PropertySymbol.tagName] === element[PropertySymbol.tagName]) {
+					if (parentChildren[i][PropertySymbol.tagName] === tag) {
 						nthOfTypeIndex++;
 					}
 					if (parentChildren[i] === element) {
-						return nthOfTypeIndex !== -1 && pseudo.nthFunction!(nthOfTypeIndex + 1)
-							? { priorityWeight: 10 }
-							: null;
+						return nthOfTypeIndex !== -1 && pseudo.nthFunction!(nthOfTypeIndex + 1) ? 10 : -1;
 					}
 				}
-				return null;
-			case 'nth-last-child':
-				let nthLastChildIndex = -1;
-				if (pseudo.selectorItems?.[0] && !pseudo.selectorItems[0].match(scope, element)) {
-					return null;
+				return -1;
+			}
+			case 'nth-last-child': {
+				const filter = pseudo.selectorItems?.[0];
+				if (!filter) {
+					const idx = getSiblingIndex(parentChildren, element);
+					return idx !== -1 && pseudo.nthFunction!(parentChildren.length - idx) ? 10 : -1;
 				}
+				if (filter.matchWeight(scope, element) === -1) {
+					return -1;
+				}
+				let nthLastChildIndex = -1;
 				for (let i = parentChildren.length - 1; i >= 0; i--) {
-					if (
-						!pseudo.selectorItems?.[0] ||
-						pseudo.selectorItems![0].match(scope, parentChildren[i])
-					) {
+					if (filter.matchWeight(scope, parentChildren[i]) !== -1) {
 						nthLastChildIndex++;
 					}
 					if (parentChildren[i] === element) {
-						return nthLastChildIndex !== -1 && pseudo.nthFunction!(nthLastChildIndex + 1)
-							? { priorityWeight: 10 }
-							: null;
+						return nthLastChildIndex !== -1 && pseudo.nthFunction!(nthLastChildIndex + 1) ? 10 : -1;
 					}
 				}
-				return null;
-			case 'nth-last-of-type':
+				return -1;
+			}
+			case 'nth-last-of-type': {
+				const tag = element[PropertySymbol.tagName];
 				let nthLastOfTypeIndex = -1;
 				for (let i = parentChildren.length - 1; i >= 0; i--) {
-					if (parentChildren[i][PropertySymbol.tagName] === element[PropertySymbol.tagName]) {
+					if (parentChildren[i][PropertySymbol.tagName] === tag) {
 						nthLastOfTypeIndex++;
 					}
 					if (parentChildren[i] === element) {
 						return nthLastOfTypeIndex !== -1 && pseudo.nthFunction!(nthLastOfTypeIndex + 1)
-							? { priorityWeight: 10 }
-							: null;
+							? 10
+							: -1;
 					}
 				}
-				return null;
-			case 'target':
+				return -1;
+			}
+			case 'target': {
 				const hash = element[PropertySymbol.ownerDocument].location.hash;
 				if (!hash) {
-					return null;
+					return -1;
 				}
-				return element.isConnected && element.id === hash.slice(1) ? { priorityWeight: 10 } : null;
-			case 'is':
+				return element[PropertySymbol.isConnected] && element.id === hash.slice(1) ? 10 : -1;
+			}
+			case 'is': {
 				let priorityWeightForIs = 0;
 				if (!pseudo.selectorItems) {
-					return null;
+					return -1;
 				}
-				for (const selectorItem of pseudo.selectorItems) {
-					const match = selectorItem.match(scope, element);
-					if (match && priorityWeightForIs < match.priorityWeight) {
-						priorityWeightForIs = match.priorityWeight;
+				for (let i = 0, max = pseudo.selectorItems.length; i < max; i++) {
+					const w = pseudo.selectorItems[i].matchWeight(scope, element);
+					if (w !== -1 && priorityWeightForIs < w) {
+						priorityWeightForIs = w;
 					}
 				}
-				return priorityWeightForIs ? { priorityWeight: priorityWeightForIs } : null;
-			case 'where':
+				return priorityWeightForIs ? priorityWeightForIs : -1;
+			}
+			case 'where': {
 				if (!pseudo.selectorItems) {
-					return null;
+					return -1;
 				}
-				for (const selectorItem of pseudo.selectorItems) {
-					if (selectorItem.match(scope, element)) {
-						return { priorityWeight: 0 };
+				for (let i = 0, max = pseudo.selectorItems.length; i < max; i++) {
+					if (pseudo.selectorItems[i].matchWeight(scope, element) !== -1) {
+						return 0;
 					}
 				}
-				return null;
-			case 'has':
+				return -1;
+			}
+			case 'has': {
 				let priorityWeightForHas = 0;
 				if (pseudo.arguments && pseudo.selectorItems) {
 					if (pseudo.arguments[0] === '+') {
 						const nextSibling = element.nextElementSibling;
 						if (!nextSibling) {
-							return null;
+							return -1;
 						}
-						for (const selectorItem of pseudo.selectorItems) {
-							const match = selectorItem.match(scope, nextSibling);
-							if (match && priorityWeightForHas < match.priorityWeight) {
-								priorityWeightForHas = match.priorityWeight;
+						for (let i = 0, max = pseudo.selectorItems.length; i < max; i++) {
+							const w = pseudo.selectorItems[i].matchWeight(scope, nextSibling);
+							if (w !== -1 && priorityWeightForHas < w) {
+								priorityWeightForHas = w;
 							}
 						}
 					} else if (pseudo.arguments[0] === '>') {
-						for (const selectorItem of pseudo.selectorItems) {
-							for (const child of element[PropertySymbol.elementArray]) {
-								const match = selectorItem.match(scope, child);
-								if (match && priorityWeightForHas < match.priorityWeight) {
-									priorityWeightForHas = match.priorityWeight;
+						const children = element[PropertySymbol.elementArray];
+						for (let i = 0, max = pseudo.selectorItems.length; i < max; i++) {
+							const selectorItem = pseudo.selectorItems[i];
+							for (let j = 0, cMax = children.length; j < cMax; j++) {
+								const w = selectorItem.matchWeight(scope, children[j]);
+								if (w !== -1 && priorityWeightForHas < w) {
+									priorityWeightForHas = w;
 									break;
 								}
 							}
 						}
 					} else {
-						for (const selectorItem of pseudo.selectorItems) {
-							const match = this.matchChildOfElement(scope, selectorItem, element, ignoreErrors);
-							if (match && priorityWeightForHas < match.priorityWeight) {
-								priorityWeightForHas = match.priorityWeight;
+						for (let i = 0, max = pseudo.selectorItems.length; i < max; i++) {
+							const w = this.matchChildOfElementWeight(
+								scope,
+								pseudo.selectorItems[i],
+								element,
+								ignoreErrors
+							);
+							if (w !== -1 && priorityWeightForHas < w) {
+								priorityWeightForHas = w;
 							}
 						}
 					}
 				}
-				return priorityWeightForHas ? { priorityWeight: priorityWeightForHas } : null;
+				return priorityWeightForHas ? priorityWeightForHas : -1;
+			}
 			case 'focus':
 			case 'focus-visible':
-				return element[PropertySymbol.ownerDocument].activeElement === element
-					? { priorityWeight: 10 }
-					: null;
+				return element[PropertySymbol.ownerDocument].activeElement === element ? 10 : -1;
 			case 'scope':
-				return scope && scope === element ? { priorityWeight: 10 } : null;
+				return scope && scope === element ? 10 : -1;
 			default:
-				return null;
+				return -1;
 		}
-	}
-
-	/**
-	 * Matches attribute.
-	 *
-	 * @param element Element.
-	 * @returns Result.
-	 */
-	private matchAttributes(element: Element): ISelectorMatch | null {
-		if (!this.attributes) {
-			return null;
-		}
-
-		let priorityWeight = 0;
-
-		for (const attribute of this.attributes) {
-			const elementAttribute = (<Element>element)[PropertySymbol.attributes].getNamedItem(
-				attribute.name
-			);
-
-			if (!elementAttribute) {
-				return null;
-			}
-
-			priorityWeight += 10;
-
-			if (
-				attribute.value !== null &&
-				(elementAttribute[PropertySymbol.value] === null ||
-					(attribute.regExp && !attribute.regExp.test(elementAttribute[PropertySymbol.value])) ||
-					(!attribute.regExp && attribute.value !== elementAttribute[PropertySymbol.value]))
-			) {
-				return null;
-			}
-		}
-
-		return { priorityWeight };
-	}
-
-	/**
-	 * Matches class.
-	 *
-	 * @param element Element.
-	 * @returns Result.
-	 */
-	private matchClass(element: Element): ISelectorMatch | null {
-		if (!this.classNames) {
-			return null;
-		}
-
-		let priorityWeight = 0;
-
-		for (const className of this.classNames) {
-			if (!element.classList.contains(className)) {
-				return null;
-			}
-			priorityWeight += 10;
-		}
-
-		return { priorityWeight };
 	}
 
 	/**
@@ -508,25 +648,29 @@ export default class SelectorItem {
 	 * @param selectorItem Selector item.
 	 * @param element Element.
 	 * @param [ignoreErrors] Ignores errors.
-	 * @returns Result.
+	 * @returns Priority weight or -1.
 	 */
-	private matchChildOfElement(
+	private matchChildOfElementWeight(
 		scope: Element | DocumentFragment | null,
 		selectorItem: SelectorItem,
 		element: Element,
 		ignoreErrors?: boolean
-	): { priorityWeight: number } | null {
-		for (const child of element[PropertySymbol.elementArray]) {
-			const match = selectorItem.match(scope, child, ignoreErrors);
-			if (match) {
-				return match;
+	): number {
+		const children = element[PropertySymbol.elementArray];
+		for (let i = 0, max = children.length; i < max; i++) {
+			const child = children[i];
+			const w = selectorItem.matchWeight(scope, child, ignoreErrors);
+			if (w !== -1) {
+				return w;
 			}
-			const childMatch = this.matchChildOfElement(scope, selectorItem, child, ignoreErrors);
-			if (childMatch) {
-				return childMatch;
+			if (child[PropertySymbol.elementArray].length > 0) {
+				const childW = this.matchChildOfElementWeight(scope, selectorItem, child, ignoreErrors);
+				if (childW !== -1) {
+					return childW;
+				}
 			}
 		}
-		return null;
+		return -1;
 	}
 
 	/**

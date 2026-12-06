@@ -5,7 +5,9 @@ import AsyncTaskManagerDebugError from './AsyncTaskManagerDebugError.js';
 const TIMER = {
 	setTimeout: globalThis.setTimeout.bind(globalThis),
 	clearTimeout: globalThis.clearTimeout.bind(globalThis),
-	clearImmediate: globalThis.clearImmediate.bind(globalThis)
+	setImmediate: globalThis.setImmediate.bind(globalThis),
+	clearImmediate: globalThis.clearImmediate.bind(globalThis),
+	queueMicrotask: globalThis.queueMicrotask.bind(globalThis)
 };
 
 /**
@@ -17,8 +19,8 @@ export default class AsyncTaskManager {
 	private runningTaskCount = 0;
 	private runningTimers: NodeJS.Timeout[] = [];
 	private runningImmediates: NodeJS.Immediate[] = [];
-	private debugTrace: Map<number | NodeJS.Timeout | NodeJS.Immediate, string> = new Map();
-	private waitUntilCompleteTimer: NodeJS.Timeout | null = null;
+	private debugTrace: Map<number | NodeJS.Timeout | NodeJS.Immediate, string> | null = null;
+	private waitUntilCompleteTimer: NodeJS.Immediate | null = null;
 	private waitUntilCompleteResolvers: Array<{
 		resolve: () => void;
 		reject: (error: Error) => void;
@@ -85,12 +87,12 @@ export default class AsyncTaskManager {
 			return;
 		}
 		if (this.waitUntilCompleteTimer) {
-			TIMER.clearTimeout(this.waitUntilCompleteTimer);
+			TIMER.clearImmediate(this.waitUntilCompleteTimer);
 			this.waitUntilCompleteTimer = null;
 		}
 		this.runningTimers.push(timerID);
 		if (this.#browserFrame.page.context.browser.settings.debug.traceWaitUntilComplete > 0) {
-			this.debugTrace.set(timerID, new AsyncTaskManagerDebugError().stack!);
+			(this.debugTrace ??= new Map()).set(timerID, new AsyncTaskManagerDebugError().stack!);
 		}
 	}
 
@@ -110,7 +112,7 @@ export default class AsyncTaskManager {
 			this.resolveWhenComplete();
 		}
 		if (this.#browserFrame.page.context.browser.settings.debug.traceWaitUntilComplete > 0) {
-			this.debugTrace.delete(timerID);
+			this.debugTrace?.delete(timerID);
 		}
 	}
 
@@ -125,12 +127,12 @@ export default class AsyncTaskManager {
 			return;
 		}
 		if (this.waitUntilCompleteTimer) {
-			TIMER.clearTimeout(this.waitUntilCompleteTimer);
+			TIMER.clearImmediate(this.waitUntilCompleteTimer);
 			this.waitUntilCompleteTimer = null;
 		}
 		this.runningImmediates.push(immediateID);
 		if (this.#browserFrame.page?.context?.browser?.settings?.debug?.traceWaitUntilComplete > 0) {
-			this.debugTrace.set(immediateID, new AsyncTaskManagerDebugError().stack!);
+			(this.debugTrace ??= new Map()).set(immediateID, new AsyncTaskManagerDebugError().stack!);
 		}
 	}
 
@@ -150,7 +152,7 @@ export default class AsyncTaskManager {
 			this.resolveWhenComplete();
 		}
 		if (this.#browserFrame.page.context.browser.settings.debug.traceWaitUntilComplete > 0) {
-			this.debugTrace.delete(immediateID);
+			this.debugTrace?.delete(immediateID);
 		}
 	}
 
@@ -170,14 +172,14 @@ export default class AsyncTaskManager {
 			);
 		}
 		if (this.waitUntilCompleteTimer) {
-			TIMER.clearTimeout(this.waitUntilCompleteTimer);
+			TIMER.clearImmediate(this.waitUntilCompleteTimer);
 			this.waitUntilCompleteTimer = null;
 		}
 		const taskID = this.newTaskID();
 		this.runningTasks[taskID] = abortHandler ? abortHandler : () => {};
 		this.runningTaskCount++;
 		if (this.#browserFrame.page.context.browser.settings.debug.traceWaitUntilComplete > 0) {
-			this.debugTrace.set(taskID, new AsyncTaskManagerDebugError().stack!);
+			(this.debugTrace ??= new Map()).set(taskID, new AsyncTaskManagerDebugError().stack!);
 		}
 		return taskID;
 	}
@@ -197,7 +199,7 @@ export default class AsyncTaskManager {
 			this.resolveWhenComplete();
 		}
 		if (this.#browserFrame.page.context.browser.settings.debug.traceWaitUntilComplete > 0) {
-			this.debugTrace.delete(taskID);
+			this.debugTrace?.delete(taskID);
 		}
 	}
 
@@ -231,14 +233,13 @@ export default class AsyncTaskManager {
 		}
 
 		if (this.waitUntilCompleteTimer) {
-			TIMER.clearTimeout(this.waitUntilCompleteTimer);
+			TIMER.clearImmediate(this.waitUntilCompleteTimer);
 			this.waitUntilCompleteTimer = null;
 		}
 
-		// It is not possible to detect when all microtasks are complete (such as process.nextTick() or promises).
-		// To cater for this we use setTimeout() which has the lowest priority and will be executed last.
-		// @see https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick
-		this.waitUntilCompleteTimer = TIMER.setTimeout(() => {
+		// Using setImmediate() runs in the check phase after all process.nextTick() and Promise microtasks
+		// without waiting for a 1ms OS timer tick.
+		this.waitUntilCompleteTimer = TIMER.setImmediate(() => {
 			this.waitUntilCompleteTimer = null;
 			if (!this.runningTaskCount && !this.runningTimers.length && !this.runningImmediates.length) {
 				if (this.#debugTimeout) {
@@ -253,7 +254,7 @@ export default class AsyncTaskManager {
 			} else {
 				this.applyDebugging();
 			}
-		}, 1);
+		});
 	}
 
 	/**
@@ -269,20 +270,22 @@ export default class AsyncTaskManager {
 		}
 		this.#debugTimeout = TIMER.setTimeout(() => {
 			this.#debugTimeout = null;
+			const trace = this.debugTrace;
+			const traceSize = trace ? trace.size : 0;
 
-			let errorMessage = `The maximum time was reached for "waitUntilComplete()".\n\n${
-				this.debugTrace.size
-			} task${
-				this.debugTrace.size === 1 ? '' : 's'
+			let errorMessage = `The maximum time was reached for "waitUntilComplete()".\n\n${traceSize} task${
+				traceSize === 1 ? '' : 's'
 			} did not end in time.\n\nThe following traces were recorded:\n\n`;
 
 			let number = 1;
-			for (const [key, value] of this.debugTrace.entries()) {
-				const type = typeof key === 'number' ? 'Task' : 'Timer';
-				errorMessage += `${type} #${number}\n‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾${value
-					.replace(/AsyncTaskManagerDebugError:{0,1}/, '')
-					.replace(/\s+at /gm, '\n> ')}\n\n`;
-				number++;
+			if (trace) {
+				for (const [key, value] of trace.entries()) {
+					const type = typeof key === 'number' ? 'Task' : 'Timer';
+					errorMessage += `${type} #${number}\n‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾${value
+						.replace(/AsyncTaskManagerDebugError:{0,1}/, '')
+						.replace(/\s+at /gm, '\n> ')}\n\n`;
+					number++;
+				}
 			}
 
 			const error = new Error(errorMessage);
@@ -303,19 +306,26 @@ export default class AsyncTaskManager {
 	private abortAll(destroy: boolean): Promise<void> {
 		const runningTimers = this.runningTimers;
 		const runningImmediates = this.runningImmediates;
-		const runningTasks = this.runningTasks;
+		const hadTasks = this.runningTaskCount > 0;
+		const runningTasks = hadTasks ? this.runningTasks : null;
 
 		if (destroy) {
 			this.destroyed = true;
 		}
-		this.runningTasks = {};
-		this.runningTaskCount = 0;
-		this.runningImmediates = [];
-		this.runningTimers = [];
-		this.debugTrace = new Map();
+		if (hadTasks) {
+			this.runningTasks = {};
+			this.runningTaskCount = 0;
+		}
+		if (runningImmediates.length > 0) {
+			this.runningImmediates = [];
+		}
+		if (runningTimers.length > 0) {
+			this.runningTimers = [];
+		}
+		this.debugTrace = null;
 
 		if (this.waitUntilCompleteTimer) {
-			TIMER.clearTimeout(this.waitUntilCompleteTimer);
+			TIMER.clearImmediate(this.waitUntilCompleteTimer);
 			this.waitUntilCompleteTimer = null;
 		}
 
@@ -327,11 +337,47 @@ export default class AsyncTaskManager {
 			TIMER.clearTimeout(timer);
 		}
 
-		for (const key of Object.keys(runningTasks)) {
-			runningTasks[key](destroy);
+		if (runningTasks !== null) {
+			for (const key of Object.keys(runningTasks)) {
+				runningTasks[key](destroy);
+			}
 		}
 
 		// We need to wait for microtasks to complete before resolving.
+		if (
+			runningTimers.length === 0 &&
+			runningImmediates.length === 0 &&
+			!this.runningTaskCount &&
+			!this.runningTimers.length &&
+			!this.runningImmediates.length
+		) {
+			return new Promise((resolve) => {
+				TIMER.queueMicrotask(() => {
+					if (
+						!this.runningTaskCount &&
+						!this.runningTimers.length &&
+						!this.runningImmediates.length
+					) {
+						if (this.#debugTimeout) {
+							TIMER.clearTimeout(this.#debugTimeout);
+						}
+						const resolvers = this.waitUntilCompleteResolvers;
+						if (resolvers.length > 0) {
+							this.waitUntilCompleteResolvers = [];
+							for (const resolver of resolvers) {
+								resolver.resolve();
+							}
+						}
+						this.destroyed = false;
+						resolve();
+					} else {
+						this.waitUntilCompleteResolvers.push({ resolve, reject: () => {} });
+						this.resolveWhenComplete();
+					}
+				});
+			});
+		}
+
 		return new Promise((resolve, reject) => {
 			this.waitUntilCompleteResolvers.push({ resolve, reject });
 			this.resolveWhenComplete();

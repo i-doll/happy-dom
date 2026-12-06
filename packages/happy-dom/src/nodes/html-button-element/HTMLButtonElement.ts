@@ -19,10 +19,10 @@ const BUTTON_TYPES = ['submit', 'reset', 'button', 'menu'];
  * https://developer.mozilla.org/en-US/docs/Web/API/HTMLButtonElement.
  */
 export default class HTMLButtonElement extends HTMLElement {
-	public [PropertySymbol.validationMessage] = '';
-	public [PropertySymbol.validity] = new ValidityState(this);
-	public [PropertySymbol.formNode]: HTMLFormElement | null = null;
-	public [PropertySymbol.popoverTargetElement]: HTMLElement | null = null;
+	public declare [PropertySymbol.validationMessage]: string;
+	public declare [PropertySymbol.validity]: ValidityState | null;
+	public declare [PropertySymbol.formNode]: HTMLFormElement | null;
+	public declare [PropertySymbol.popoverTargetElement]: HTMLElement | null;
 
 	/**
 	 * Returns validation message.
@@ -55,7 +55,7 @@ export default class HTMLButtonElement extends HTMLElement {
 	 * @returns Validity.
 	 */
 	public get validity(): ValidityState {
-		return this[PropertySymbol.validity];
+		return (this[PropertySymbol.validity] ??= new ValidityState(this));
 	}
 
 	/**
@@ -339,10 +339,7 @@ export default class HTMLButtonElement extends HTMLElement {
 	 */
 	public checkValidity(): boolean {
 		const valid =
-			this.disabled ||
-			this.type === 'reset' ||
-			this.type === 'button' ||
-			this[PropertySymbol.validity].valid;
+			this.disabled || this.type === 'reset' || this.type === 'button' || this.validity.valid;
 		if (!valid) {
 			this.dispatchEvent(new Event('invalid', { bubbles: true, cancelable: true }));
 		}
@@ -371,22 +368,30 @@ export default class HTMLButtonElement extends HTMLElement {
 	 * @override
 	 */
 	public override dispatchEvent(event: Event): boolean {
-		if (
-			event.type === 'click' &&
-			event instanceof MouseEvent &&
-			event.eventPhase === EventPhaseEnum.none &&
-			this.disabled
-		) {
-			return false;
+		const isInitialClick =
+			event[PropertySymbol.eventPhase] === EventPhaseEnum.none &&
+			event[PropertySymbol.type] === 'click' &&
+			(event.constructor === MouseEvent || event instanceof MouseEvent);
+
+		if (isInitialClick) {
+			const attrs = this[PropertySymbol.attributesMap];
+			if (attrs !== null) {
+				const isDisabled = attrs[PropertySymbol.attrHasNamespaced]
+					? this.disabled
+					: (attrs[PropertySymbol.attrItems]?.has('disabled') ?? false);
+				if (isDisabled) {
+					return false;
+				}
+			}
 		}
 
 		const returnValue = super.dispatchEvent(event);
 
 		if (
+			isInitialClick &&
 			!event[PropertySymbol.defaultPrevented] &&
-			event.type === 'click' &&
-			event.eventPhase === EventPhaseEnum.none &&
-			event instanceof MouseEvent
+			(this[PropertySymbol.formNode] ||
+				this[PropertySymbol.attributesMap]?.[PropertySymbol.attrItems]?.has('form'))
 		) {
 			const type = this.type;
 			if (type === 'submit' || type === 'reset') {
@@ -404,3 +409,7 @@ export default class HTMLButtonElement extends HTMLElement {
 		return returnValue;
 	}
 }
+
+HTMLButtonElement.prototype[PropertySymbol.validationMessage] = '';
+HTMLButtonElement.prototype[PropertySymbol.validity] = null;
+HTMLButtonElement.prototype[PropertySymbol.popoverTargetElement] = null;

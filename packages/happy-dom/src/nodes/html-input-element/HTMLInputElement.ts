@@ -66,8 +66,8 @@ export default class HTMLInputElement extends HTMLElement {
 	public [PropertySymbol.width] = 0;
 	public [PropertySymbol.checked]: boolean | null = null;
 	public [PropertySymbol.validationMessage] = '';
-	public [PropertySymbol.validity]: ValidityState = new ValidityState(this);
-	public [PropertySymbol.files]: FileList = new FileList();
+	public [PropertySymbol.validity]: ValidityState | null = null;
+	public [PropertySymbol.files]: FileList | null = null;
 	public [PropertySymbol.indeterminate]: boolean = false;
 	public [PropertySymbol.formNode]: HTMLFormElement | null = null;
 	public [PropertySymbol.popoverTargetElement]: HTMLElement | null = null;
@@ -136,7 +136,7 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @returns Files.
 	 */
 	public get files(): FileList {
-		return this[PropertySymbol.files];
+		return (this[PropertySymbol.files] ??= new FileList());
 	}
 
 	/**
@@ -291,7 +291,7 @@ export default class HTMLInputElement extends HTMLElement {
 	 * @returns Validity.
 	 */
 	public get validity(): ValidityState {
-		return this[PropertySymbol.validity];
+		return (this[PropertySymbol.validity] ??= new ValidityState(this));
 	}
 
 	/**
@@ -818,7 +818,7 @@ export default class HTMLInputElement extends HTMLElement {
 				const attritube = this.getAttribute('value');
 				return attritube !== null ? attritube : 'on';
 			case 'file':
-				return this[PropertySymbol.files].length > 0
+				return this[PropertySymbol.files] && this[PropertySymbol.files].length > 0
 					? '/fake/path/' + this[PropertySymbol.files][0].name
 					: '';
 		}
@@ -1378,7 +1378,7 @@ export default class HTMLInputElement extends HTMLElement {
 			this.type === 'hidden' ||
 			this.type === 'reset' ||
 			this.type === 'button' ||
-			this[PropertySymbol.validity].valid;
+			this.validity.valid;
 		if (!valid) {
 			this.dispatchEvent(new Event('invalid', { bubbles: true, cancelable: true }));
 		}
@@ -1426,7 +1426,9 @@ export default class HTMLInputElement extends HTMLElement {
 		clone[PropertySymbol.value] = this[PropertySymbol.value];
 		clone[PropertySymbol.height] = this[PropertySymbol.height];
 		clone[PropertySymbol.width] = this[PropertySymbol.width];
-		clone[PropertySymbol.files] = <FileList>this[PropertySymbol.files].slice();
+		if (this[PropertySymbol.files]) {
+			clone[PropertySymbol.files] = <FileList>this[PropertySymbol.files].slice();
+		}
 		clone.#selectionStart = this.#selectionStart;
 		clone.#selectionEnd = this.#selectionEnd;
 		clone.#selectionDirection = this.#selectionDirection;

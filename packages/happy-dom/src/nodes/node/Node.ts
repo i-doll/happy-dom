@@ -27,6 +27,178 @@ import type HTMLSlotElement from '../html-slot-element/HTMLSlotElement.js';
 import NodeFactory from '../NodeFactory.js';
 import type SVGStyleElement from '../svg-style-element/SVGStyleElement.js';
 
+const EMPTY_ARRAY: any[] = <any[]>(<unknown>Object.freeze([]));
+
+/**
+ * Fast recursive subtree connection for standard disconnected-to-connected transitions
+ * when there are no special ancestor nodes (style/textarea/form/select).
+ * @param node
+ * @param ownerDoc
+ * @param win
+ * @param rootNode
+ * @param defaultHtmlCtd
+ * @param defaultElCtd
+ * @param htmlElementCtor
+ */
+function fastConnectSubtree(
+	node: Node,
+	ownerDoc: Document,
+	win: any,
+	rootNode: Node | null,
+	defaultHtmlCtd: any,
+	defaultElCtd: any,
+	htmlElementCtor: any
+): void {
+	const nodeType = node[PropertySymbol.nodeType];
+	if (nodeType === NodeTypeEnum.textNode) {
+		if (node[PropertySymbol.ownerDocument] === ownerDoc) {
+			node[PropertySymbol.isConnected] = true;
+			if (node[PropertySymbol.rootNode] !== rootNode) {
+				node[PropertySymbol.rootNode] = rootNode;
+			}
+			return;
+		}
+		node[PropertySymbol.connectedToNode]();
+		return;
+	}
+
+	if (
+		nodeType === NodeTypeEnum.elementNode &&
+		!node[PropertySymbol.isConnected] &&
+		node[PropertySymbol.ownerDocument] === ownerDoc &&
+		!(<any>node)[PropertySymbol.shadowRoot] &&
+		node[PropertySymbol.styleNode] === null &&
+		node[PropertySymbol.textAreaNode] === null &&
+		node[PropertySymbol.formNode] === null &&
+		node[PropertySymbol.selectNode] === null &&
+		(node[PropertySymbol.connectedToDocument] === defaultHtmlCtd ||
+			node[PropertySymbol.connectedToDocument] === defaultElCtd) &&
+		!(
+			node.constructor === htmlElementCtor &&
+			(<Element>node)[PropertySymbol.localName]!.indexOf('-') !== -1
+		)
+	) {
+		node[PropertySymbol.isConnected] = true;
+		if (node[PropertySymbol.rootNode] !== rootNode) {
+			node[PropertySymbol.rootNode] = rootNode;
+		}
+		const children = node[PropertySymbol.nodeArray];
+		const len = children.length;
+		if (len > 0) {
+			const self = node[PropertySymbol.proxy] || node;
+			for (let i = 0; i < len; i++) {
+				const child = children[i];
+				if (child[PropertySymbol.parentNode] !== self) {
+					child[PropertySymbol.parentNode] = self;
+				}
+				fastConnectSubtree(
+					child,
+					ownerDoc,
+					win,
+					rootNode,
+					defaultHtmlCtd,
+					defaultElCtd,
+					htmlElementCtor
+				);
+			}
+		}
+		const attrs = (<Element>node)[PropertySymbol.attributesMap];
+		if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+			const id = attrs[PropertySymbol.getAttributeValue]('id');
+			if (id) {
+				(<Element>node)[PropertySymbol.addIdentifierToWindow](id);
+			}
+		}
+		if ((<Element>node).connectedCallback) {
+			win[PropertySymbol.customElementReactionStack].enqueueReaction(
+				<Element>node,
+				'connectedCallback'
+			);
+		}
+		return;
+	}
+
+	node[PropertySymbol.connectedToNode]();
+}
+
+/**
+ * Fast recursive subtree disconnection for standard connected-to-disconnected transitions.
+ * @param node
+ * @param ownerDoc
+ * @param win
+ * @param activeElement
+ * @param defaultHtmlDfd
+ * @param defaultElDfd
+ */
+function fastDisconnectSubtree(
+	node: Node,
+	ownerDoc: Document,
+	win: any,
+	activeElement: any,
+	defaultHtmlDfd: any,
+	defaultElDfd: any
+): void {
+	const nodeType = node[PropertySymbol.nodeType];
+	if (nodeType === NodeTypeEnum.textNode) {
+		node[PropertySymbol.isConnected] = false;
+		if (node[PropertySymbol.rootNode] !== null) {
+			node[PropertySymbol.rootNode] = null;
+		}
+		return;
+	}
+
+	if (
+		nodeType === NodeTypeEnum.elementNode &&
+		node[PropertySymbol.isConnected] &&
+		node[PropertySymbol.ownerDocument] === ownerDoc &&
+		!(<any>node)[PropertySymbol.shadowRoot] &&
+		!(<any>node)[PropertySymbol.customElementDefineCallback] &&
+		node[PropertySymbol.styleNode] === null &&
+		node[PropertySymbol.textAreaNode] === null &&
+		node[PropertySymbol.formNode] === null &&
+		node[PropertySymbol.selectNode] === null &&
+		(node[PropertySymbol.disconnectedFromDocument] === defaultHtmlDfd ||
+			node[PropertySymbol.disconnectedFromDocument] === defaultElDfd)
+	) {
+		node[PropertySymbol.isConnected] = false;
+		if (node[PropertySymbol.rootNode] !== null) {
+			node[PropertySymbol.rootNode] = null;
+		}
+		if (activeElement === node) {
+			ownerDoc[PropertySymbol.clearCache]();
+			ownerDoc[PropertySymbol.activeElement] = null;
+		}
+		const attrs = (<Element>node)[PropertySymbol.attributesMap];
+		if (attrs !== null && attrs[PropertySymbol.attrItems] !== null) {
+			const id = attrs[PropertySymbol.getAttributeValue]('id');
+			if (id) {
+				(<Element>node)[PropertySymbol.removeIdentifierFromWindow](id);
+			}
+		}
+		if ((<Element>node).disconnectedCallback) {
+			win[PropertySymbol.customElementReactionStack].enqueueReaction(
+				<Element>node,
+				'disconnectedCallback'
+			);
+		}
+		const children = node[PropertySymbol.nodeArray];
+		const len = children.length;
+		for (let i = 0; i < len; i++) {
+			fastDisconnectSubtree(
+				children[i],
+				ownerDoc,
+				win,
+				activeElement,
+				defaultHtmlDfd,
+				defaultElDfd
+			);
+		}
+		return;
+	}
+
+	node[PropertySymbol.connectedToNode]();
+}
+
 /**
  * Node.
  */
@@ -82,7 +254,7 @@ export default class Node extends EventTarget {
 	public declare [PropertySymbol.elementArray]: Element[];
 	public declare [PropertySymbol.childNodes]: NodeList<Node> | null;
 	public declare [PropertySymbol.assignedToSlot]: HTMLSlotElement | null;
-	public declare [PropertySymbol.cache]: {
+	public declare [PropertySymbol.cacheData]: {
 		querySelector: Map<string, ICachedQuerySelectorResult>;
 		querySelectorAll: Map<string, ICachedQuerySelectorAllResult>;
 		matches: Map<string, ICachedMatchesResult>;
@@ -91,8 +263,11 @@ export default class Node extends EventTarget {
 		elementByTagName: Map<string, ICachedElementByTagNameResult>;
 		elementById: Map<string, ICachedElementByIdResult>;
 		computedStyle: ICachedComputedStyleResult | null;
-	};
-	public declare [PropertySymbol.affectsCache]: ICachedResult[];
+	} | null;
+	public declare [PropertySymbol.affectsCacheList]: ICachedResult[] | null;
+	public declare [PropertySymbol.computedStyleCache]: ICachedComputedStyleResult | null;
+	public declare [PropertySymbol.subtreeVersion]: number;
+	public declare [PropertySymbol.styleElements]: Set<Element> | null;
 
 	// Needs to be implemented by the sub-class
 	public declare [PropertySymbol.proxy]: Element | null;
@@ -109,34 +284,15 @@ export default class Node extends EventTarget {
 		// constructor runs with `this` = the existing element (same mechanism real browsers use)
 		//
 		// It's also important to not initialize properties
-		if ((<typeof Node>this.constructor)[PropertySymbol.customElementUpgradeTarget]) {
+		if (
+			EventTarget.isUpgrading &&
+			(<typeof Node>this.constructor)[PropertySymbol.customElementUpgradeTarget]
+		) {
 			return <Node>(<typeof Node>this.constructor)[PropertySymbol.customElementUpgradeTarget];
 		}
 
 		// We only want to initialize properties when not upgrading a custom element
-		this[PropertySymbol.isConnected] = false;
-		this[PropertySymbol.parentNode] = null;
-		this[PropertySymbol.rootNode] = null;
-		this[PropertySymbol.styleNode] = null;
-		this[PropertySymbol.textAreaNode] = null;
-		this[PropertySymbol.formNode] = null;
-		this[PropertySymbol.selectNode] = null;
-		this[PropertySymbol.mutationListeners] = [];
-		this[PropertySymbol.nodeArray] = [];
-		this[PropertySymbol.elementArray] = [];
-		this[PropertySymbol.childNodes] = null;
-		this[PropertySymbol.assignedToSlot] = null;
-		this[PropertySymbol.cache] = {
-			querySelector: new Map(),
-			querySelectorAll: new Map(),
-			matches: new Map(),
-			elementsByTagName: new Map(),
-			elementsByTagNameNS: new Map(),
-			elementByTagName: new Map(),
-			elementById: new Map(),
-			computedStyle: null
-		};
-		this[PropertySymbol.affectsCache] = [];
+		// Default null/false/EMPTY_ARRAY values live on Node.prototype to keep instances compact in V8.
 
 		// Window injected by WindowContextClassExtender (used when the Node can be created using "new" keyword)
 		if (this[PropertySymbol.window]) {
@@ -151,6 +307,45 @@ export default class Node extends EventTarget {
 			this[PropertySymbol.ownerDocument] = ownerDocument;
 			this[PropertySymbol.window] = ownerDocument[PropertySymbol.window];
 		}
+	}
+
+	/**
+	 * Returns node cache (lazily initialized).
+	 */
+	public get [PropertySymbol.cache](): {
+		querySelector: Map<string, ICachedQuerySelectorResult>;
+		querySelectorAll: Map<string, ICachedQuerySelectorAllResult>;
+		matches: Map<string, ICachedMatchesResult>;
+		elementsByTagName: Map<string, ICachedElementsByTagNameResult>;
+		elementsByTagNameNS: Map<string, ICachedElementsByTagNameResult>;
+		elementByTagName: Map<string, ICachedElementByTagNameResult>;
+		elementById: Map<string, ICachedElementByIdResult>;
+		computedStyle: ICachedComputedStyleResult | null;
+	} {
+		return (this[PropertySymbol.cacheData] ??= {
+			querySelector: new Map(),
+			querySelectorAll: new Map(),
+			matches: new Map(),
+			elementsByTagName: new Map(),
+			elementsByTagNameNS: new Map(),
+			elementByTagName: new Map(),
+			elementById: new Map(),
+			computedStyle: null
+		});
+	}
+
+	/**
+	 * Returns affectsCache array (lazily initialized).
+	 */
+	public get [PropertySymbol.affectsCache](): ICachedResult[] {
+		return (this[PropertySymbol.affectsCacheList] ??= []);
+	}
+
+	/**
+	 * Sets affectsCache array.
+	 */
+	public set [PropertySymbol.affectsCache](value: ICachedResult[]) {
+		this[PropertySymbol.affectsCacheList] = value;
 	}
 
 	/**
@@ -205,6 +400,9 @@ export default class Node extends EventTarget {
 	 */
 	public get childNodes(): NodeList<Node> {
 		if (!this[PropertySymbol.childNodes]) {
+			if (this[PropertySymbol.nodeArray] === EMPTY_ARRAY) {
+				this[PropertySymbol.nodeArray] = [];
+			}
 			this[PropertySymbol.childNodes] = new NodeList<Node>(
 				PropertySymbol.illegalConstructor,
 				this[PropertySymbol.nodeArray]
@@ -413,6 +611,74 @@ export default class Node extends EventTarget {
 				`Failed to execute 'appendChild' on 'Node': 1 argument required, but only 0 present`
 			);
 		}
+		// Ultra-fast inline path for appending a detached Element or Text to a detached standard Node
+		// (avoids virtual [PropertySymbol.appendChild] dispatch + 15 checks during DOM tree construction).
+		if (
+			this[PropertySymbol.appendChild] === Node.prototype[PropertySymbol.appendChild] &&
+			!this[PropertySymbol.isConnected] &&
+			node &&
+			!node[PropertySymbol.isConnected] &&
+			node[PropertySymbol.parentNode] === null &&
+			node !== this &&
+			!this[PropertySymbol.proxy] &&
+			!node[PropertySymbol.proxy] &&
+			!this[PropertySymbol.styleNode] &&
+			!this[PropertySymbol.textAreaNode] &&
+			!this[PropertySymbol.formNode] &&
+			!this[PropertySymbol.selectNode] &&
+			this[PropertySymbol.rootNode] === node[PropertySymbol.rootNode] &&
+			this[PropertySymbol.mutationListeners].length === 0 &&
+			!(<any>this)[PropertySymbol.shadowRoot] &&
+			node[PropertySymbol.ownerDocument] ===
+				(this[PropertySymbol.ownerDocument] || <Document>(<unknown>this)) &&
+			(node[PropertySymbol.nodeArray].length === 0 ||
+				(this[PropertySymbol.parentNode] === null && node !== this)) &&
+			node[PropertySymbol.cacheData] === null &&
+			node[PropertySymbol.affectsCacheList] === null &&
+			node[PropertySymbol.computedStyleCache] === null
+		) {
+			const nt = node[PropertySymbol.nodeType];
+			if (
+				nt === NodeTypeEnum.elementNode &&
+				node[PropertySymbol.connectedToNode] === Node.prototype[PropertySymbol.connectedToNode]
+			) {
+				node[PropertySymbol.parentNode] = this;
+				if (this[PropertySymbol.nodeArray] === EMPTY_ARRAY) {
+					this[PropertySymbol.nodeArray] = [node];
+				} else {
+					this[PropertySymbol.nodeArray].push(node);
+				}
+				if (this[PropertySymbol.elementArray] === EMPTY_ARRAY) {
+					this[PropertySymbol.elementArray] = [<Element>node];
+				} else {
+					this[PropertySymbol.elementArray].push(<Element>node);
+				}
+				if (
+					this[PropertySymbol.cacheData] !== null ||
+					this[PropertySymbol.affectsCacheList] !== null ||
+					this[PropertySymbol.computedStyleCache] !== null
+				) {
+					this[PropertySymbol.clearCache]();
+				}
+				return node;
+			}
+			if (nt === NodeTypeEnum.textNode) {
+				node[PropertySymbol.parentNode] = this;
+				if (this[PropertySymbol.nodeArray] === EMPTY_ARRAY) {
+					this[PropertySymbol.nodeArray] = [node];
+				} else {
+					this[PropertySymbol.nodeArray].push(node);
+				}
+				if (
+					this[PropertySymbol.cacheData] !== null ||
+					this[PropertySymbol.affectsCacheList] !== null ||
+					this[PropertySymbol.computedStyleCache] !== null
+				) {
+					this[PropertySymbol.clearCache]();
+				}
+				return node;
+			}
+		}
 		return this[PropertySymbol.appendChild](node);
 	}
 
@@ -485,13 +751,23 @@ export default class Node extends EventTarget {
 		}
 
 		if (deep) {
-			for (const childNode of this[PropertySymbol.nodeArray]) {
-				const childClone = childNode.cloneNode(true);
-				childClone[PropertySymbol.parentNode] = clone;
-				clone[PropertySymbol.nodeArray].push(childClone);
+			const children = this[PropertySymbol.nodeArray];
+			if (children.length) {
+				if (clone[PropertySymbol.nodeArray] === EMPTY_ARRAY) {
+					clone[PropertySymbol.nodeArray] = [];
+				}
+				const cloneNodes = clone[PropertySymbol.nodeArray];
+				for (let i = 0, max = children.length; i < max; i++) {
+					const childClone = children[i].cloneNode(true);
+					childClone[PropertySymbol.parentNode] = clone;
+					cloneNodes.push(childClone);
 
-				if (childClone[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
-					clone[PropertySymbol.elementArray].push(<Element>childClone);
+					if (childClone[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
+						if (clone[PropertySymbol.elementArray] === EMPTY_ARRAY) {
+							clone[PropertySymbol.elementArray] = [];
+						}
+						clone[PropertySymbol.elementArray].push(<Element>childClone);
+					}
 				}
 			}
 		}
@@ -520,7 +796,10 @@ export default class Node extends EventTarget {
 				);
 			}
 
-			if (NodeUtility.isInclusiveAncestor(node, self, true)) {
+			if (
+				node[PropertySymbol.nodeArray].length > 0 &&
+				NodeUtility.isInclusiveAncestor(node, self, true)
+			) {
 				throw new this[PropertySymbol.window].DOMException(
 					"Failed to execute 'appendChild' on 'Node': The new node is a parent of the node to insert to.",
 					DOMExceptionNameEnum.domException
@@ -528,9 +807,11 @@ export default class Node extends EventTarget {
 			}
 		}
 
+		const nodeType = node[PropertySymbol.nodeType];
+
 		// If the type is DocumentFragment, then the child nodes of if it should be moved instead of the actual node.
 		// See: https://developer.mozilla.org/en-US/docs/Web/API/DocumentFragment
-		if (node[PropertySymbol.nodeType] === NodeTypeEnum.documentFragmentNode) {
+		if (nodeType === NodeTypeEnum.documentFragmentNode) {
 			const childNodes = node[PropertySymbol.nodeArray];
 			while (childNodes.length) {
 				this.appendChild(childNodes[0]);
@@ -539,36 +820,121 @@ export default class Node extends EventTarget {
 		}
 
 		// Remove the node from its previous parent if it has any.
-		if (node[PropertySymbol.parentNode]) {
-			node[PropertySymbol.parentNode][PropertySymbol.removeChild](node);
+		const previousParent = node[PropertySymbol.parentNode];
+		if (previousParent) {
+			previousParent[PropertySymbol.removeChild](node);
 		}
 
 		node[PropertySymbol.parentNode] = self;
 
-		node[PropertySymbol.clearCache]();
-
-		this[PropertySymbol.nodeArray].push(node);
-
-		if (node[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
-			this[PropertySymbol.elementArray].push(<Element>node);
+		if (
+			node[PropertySymbol.cacheData] !== null ||
+			node[PropertySymbol.affectsCacheList] !== null ||
+			node[PropertySymbol.computedStyleCache] !== null
+		) {
+			node[PropertySymbol.clearCache]();
 		}
 
-		node[PropertySymbol.connectedToNode]();
+		if (this[PropertySymbol.nodeArray] === EMPTY_ARRAY) {
+			this[PropertySymbol.nodeArray] = [node];
+		} else {
+			this[PropertySymbol.nodeArray].push(node);
+		}
 
-		// Mutation listeners
-		for (const mutationListener of this[PropertySymbol.mutationListeners]) {
-			if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
-				(<Node>node)[PropertySymbol.observeMutations](mutationListener);
+		if (nodeType === NodeTypeEnum.elementNode) {
+			if (this[PropertySymbol.elementArray] === EMPTY_ARRAY) {
+				this[PropertySymbol.elementArray] = [<Element>node];
+			} else {
+				this[PropertySymbol.elementArray].push(<Element>node);
+			}
+			this[PropertySymbol.clearCache]();
+			const parentConnected = this[PropertySymbol.isConnected];
+			const parentOwnerDoc = this[PropertySymbol.ownerDocument] || <Document>(<unknown>this);
+			if (
+				!this[PropertySymbol.styleNode] &&
+				!this[PropertySymbol.textAreaNode] &&
+				!this[PropertySymbol.formNode] &&
+				!this[PropertySymbol.selectNode] &&
+				node[PropertySymbol.ownerDocument] === parentOwnerDoc
+			) {
+				if (
+					!parentConnected &&
+					!node[PropertySymbol.isConnected] &&
+					this[PropertySymbol.rootNode] === node[PropertySymbol.rootNode] &&
+					node[PropertySymbol.connectedToNode] === Node.prototype[PropertySymbol.connectedToNode]
+				) {
+					// Detached-to-detached with identical ownerDocument, rootNode, and no special ancestors:
+					// nothing changes on node or any of its descendants!
+				} else if (
+					parentConnected &&
+					!node[PropertySymbol.isConnected] &&
+					!(<any>node)[PropertySymbol.shadowRoot] &&
+					this[PropertySymbol.window].customElements[PropertySymbol.registry].size === 0
+				) {
+					const win = this[PropertySymbol.window];
+					const htmlElementCtor = win.HTMLElement;
+					const defaultHtmlCtd = htmlElementCtor.prototype[PropertySymbol.connectedToDocument];
+					const defaultElCtd = win.Element.prototype[PropertySymbol.connectedToDocument];
+					fastConnectSubtree(
+						node,
+						parentOwnerDoc,
+						win,
+						this[PropertySymbol.rootNode],
+						defaultHtmlCtd,
+						defaultElCtd,
+						htmlElementCtor
+					);
+				} else {
+					node[PropertySymbol.connectedToNode]();
+				}
+			} else {
+				node[PropertySymbol.connectedToNode]();
+			}
+		} else {
+			this[PropertySymbol.clearCache]();
+			if (
+				nodeType === NodeTypeEnum.textNode &&
+				!this[PropertySymbol.styleNode] &&
+				!this[PropertySymbol.textAreaNode] &&
+				!this[PropertySymbol.formNode] &&
+				!this[PropertySymbol.selectNode] &&
+				node[PropertySymbol.ownerDocument] ===
+					(this[PropertySymbol.ownerDocument] || <Document>(<unknown>this))
+			) {
+				// Fast path for attaching a Text node under a standard element (no style/textarea/form/select ancestors)
+				const parentConnected = this[PropertySymbol.isConnected];
+				if (node[PropertySymbol.isConnected] !== parentConnected) {
+					node[PropertySymbol.isConnected] = parentConnected;
+				}
+				if (this[PropertySymbol.rootNode] !== node[PropertySymbol.rootNode]) {
+					node[PropertySymbol.rootNode] = this[PropertySymbol.rootNode];
+				}
+			} else {
+				node[PropertySymbol.connectedToNode]();
 			}
 		}
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				target: self,
-				type: MutationTypeEnum.childList,
-				addedNodes: [node]
-			})
-		);
+		const mutationListeners = this[PropertySymbol.mutationListeners];
+		if (mutationListeners.length) {
+			for (let i = 0, max = mutationListeners.length; i < max; i++) {
+				const mutationListener = mutationListeners[i];
+				if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
+					(<Node>node)[PropertySymbol.observeMutations](mutationListener);
+				}
+			}
+
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					target: self,
+					type: MutationTypeEnum.childList,
+					addedNodes: [node]
+				})
+			);
+		}
+
+		if ((<any>this)[PropertySymbol.shadowRoot]) {
+			(<any>this)[PropertySymbol.onSlotChange](node);
+		}
 
 		return node;
 	}
@@ -592,8 +958,10 @@ export default class Node extends EventTarget {
 			);
 		}
 
-		const previousSibling = node.previousSibling;
-		const nextSibling = node.nextSibling;
+		const mutationListeners = this[PropertySymbol.mutationListeners];
+		const hasMutationListeners = mutationListeners.length > 0;
+		const previousSibling = hasMutationListeners ? node.previousSibling : null;
+		const nextSibling = hasMutationListeners ? node.nextSibling : null;
 
 		node[PropertySymbol.parentNode] = null;
 
@@ -602,38 +970,48 @@ export default class Node extends EventTarget {
 		this[PropertySymbol.nodeArray].splice(index, 1);
 
 		if (node[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
-			const index = this[PropertySymbol.elementArray].indexOf(<Element>node);
-			if (index !== -1) {
-				this[PropertySymbol.elementArray].splice(index, 1);
+			const elemIndex = this[PropertySymbol.elementArray].indexOf(<Element>node);
+			if (elemIndex !== -1) {
+				this[PropertySymbol.elementArray].splice(elemIndex, 1);
 			}
 		}
 
 		if (node[PropertySymbol.assignedToSlot]) {
-			const index = node[PropertySymbol.assignedToSlot][PropertySymbol.assignedNodes].indexOf(node);
-			if (index !== -1) {
-				node[PropertySymbol.assignedToSlot][PropertySymbol.assignedNodes].splice(index, 1);
+			const slotIndex =
+				node[PropertySymbol.assignedToSlot][PropertySymbol.assignedNodes].indexOf(node);
+			if (slotIndex !== -1) {
+				node[PropertySymbol.assignedToSlot][PropertySymbol.assignedNodes].splice(slotIndex, 1);
 			}
 			node[PropertySymbol.assignedToSlot] = null;
 		}
 
+		this[PropertySymbol.clearCache]();
+
 		node[PropertySymbol.disconnectedFromNode]();
 
-		// Mutation listeners
-		for (const mutationListener of this[PropertySymbol.mutationListeners]) {
-			if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
-				(<Node>node)[PropertySymbol.unobserveMutations](mutationListener);
+		if (hasMutationListeners) {
+			// Mutation listeners
+			for (let i = 0, max = mutationListeners.length; i < max; i++) {
+				const mutationListener = mutationListeners[i];
+				if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
+					(<Node>node)[PropertySymbol.unobserveMutations](mutationListener);
+				}
 			}
+
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					target: this[PropertySymbol.proxy] || this,
+					type: MutationTypeEnum.childList,
+					removedNodes: [node],
+					previousSibling,
+					nextSibling
+				})
+			);
 		}
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				target: this[PropertySymbol.proxy] || this,
-				type: MutationTypeEnum.childList,
-				removedNodes: [node],
-				previousSibling,
-				nextSibling
-			})
-		);
+		if ((<any>this)[PropertySymbol.shadowRoot]) {
+			(<any>this)[PropertySymbol.onSlotChange](node);
+		}
 
 		return node;
 	}
@@ -717,6 +1095,9 @@ export default class Node extends EventTarget {
 		const index = nodeArray.indexOf(referenceNode);
 
 		if (newNode[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
+			if (this[PropertySymbol.elementArray] === EMPTY_ARRAY) {
+				this[PropertySymbol.elementArray] = [];
+			}
 			const elementArray = this[PropertySymbol.elementArray];
 			if (referenceNode[PropertySymbol.nodeType] === NodeTypeEnum.elementNode) {
 				elementArray.splice(elementArray.indexOf(<Element>referenceNode), 0, <Element>newNode);
@@ -737,22 +1118,32 @@ export default class Node extends EventTarget {
 
 		nodeArray.splice(index, 0, newNode);
 
+		this[PropertySymbol.clearCache]();
+
 		newNode[PropertySymbol.connectedToNode]();
 
-		// Mutation listeners
-		for (const mutationListener of this[PropertySymbol.mutationListeners]) {
-			if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
-				newNode[PropertySymbol.observeMutations](mutationListener);
+		const mutationListeners = this[PropertySymbol.mutationListeners];
+		if (mutationListeners.length) {
+			// Mutation listeners
+			for (let i = 0, max = mutationListeners.length; i < max; i++) {
+				const mutationListener = mutationListeners[i];
+				if (mutationListener.options?.subtree && mutationListener.callback.deref()) {
+					newNode[PropertySymbol.observeMutations](mutationListener);
+				}
 			}
+
+			this[PropertySymbol.reportMutation](
+				new MutationRecord({
+					target: self,
+					type: MutationTypeEnum.childList,
+					addedNodes: [newNode]
+				})
+			);
 		}
 
-		this[PropertySymbol.reportMutation](
-			new MutationRecord({
-				target: self,
-				type: MutationTypeEnum.childList,
-				addedNodes: [newNode]
-			})
-		);
+		if ((<any>this)[PropertySymbol.shadowRoot]) {
+			(<any>this)[PropertySymbol.onSlotChange](newNode);
+		}
 
 		return newNode;
 	}
@@ -799,10 +1190,15 @@ export default class Node extends EventTarget {
 	 * @param listener Listener.
 	 */
 	public [PropertySymbol.observeMutations](listener: IMutationListener): void {
-		this[PropertySymbol.mutationListeners].push(listener);
+		if (this[PropertySymbol.mutationListeners] === EMPTY_ARRAY) {
+			this[PropertySymbol.mutationListeners] = [listener];
+		} else {
+			this[PropertySymbol.mutationListeners].push(listener);
+		}
 		if (listener.options.subtree) {
-			for (const node of this[PropertySymbol.nodeArray]) {
-				(<Node>node)[PropertySymbol.observeMutations](listener);
+			const nodes = this[PropertySymbol.nodeArray];
+			for (let i = 0, max = nodes.length; i < max; i++) {
+				nodes[i][PropertySymbol.observeMutations](listener);
 			}
 		}
 	}
@@ -815,13 +1211,17 @@ export default class Node extends EventTarget {
 	 * @param listener Listener.
 	 */
 	public [PropertySymbol.unobserveMutations](listener: IMutationListener): void {
-		const index = this[PropertySymbol.mutationListeners].indexOf(listener);
-		if (index !== -1) {
-			this[PropertySymbol.mutationListeners].splice(index, 1);
+		const listeners = this[PropertySymbol.mutationListeners];
+		if (listeners.length) {
+			const index = listeners.indexOf(listener);
+			if (index !== -1) {
+				listeners.splice(index, 1);
+			}
 		}
 		if (listener.options.subtree) {
-			for (const node of this[PropertySymbol.nodeArray]) {
-				node[PropertySymbol.unobserveMutations](listener);
+			const nodes = this[PropertySymbol.nodeArray];
+			for (let i = 0, max = nodes.length; i < max; i++) {
+				nodes[i][PropertySymbol.unobserveMutations](listener);
 			}
 		}
 	}
@@ -879,82 +1279,116 @@ export default class Node extends EventTarget {
 	 * Clears query selector cache.
 	 */
 	public [PropertySymbol.clearCache](): void {
-		const cache = this[PropertySymbol.cache];
+		const isConnected = this[PropertySymbol.isConnected];
+		const cache = this[PropertySymbol.cacheData];
+		const affectsCache = this[PropertySymbol.affectsCacheList];
 
-		if (cache.querySelector.size) {
-			for (const item of cache.querySelector.values()) {
-				if (item.result) {
-					item.result = null;
+		// Increment subtreeVersion: for connected nodes, bumping ownerDocument is O(1) and invalidates all connected caches.
+		// For detached nodes, only bump nodes that actually hold a cache.
+		if (isConnected) {
+			if (cache !== null) {
+				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+			}
+			const ownerDoc = this[PropertySymbol.ownerDocument];
+			if (ownerDoc && ownerDoc !== <unknown>this) {
+				ownerDoc[PropertySymbol.subtreeVersion] = ownerDoc[PropertySymbol.subtreeVersion] + 1;
+			} else if (cache === null) {
+				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+			}
+		} else {
+			if (cache !== null) {
+				this[PropertySymbol.subtreeVersion] = this[PropertySymbol.subtreeVersion] + 1;
+			}
+			let current: Node | null =
+				this[PropertySymbol.parentNode] || (<any>this)[PropertySymbol.host] || null;
+			while (current) {
+				if (current[PropertySymbol.cacheData] !== null) {
+					current[PropertySymbol.subtreeVersion] = current[PropertySymbol.subtreeVersion] + 1;
 				}
+				current = current[PropertySymbol.parentNode] || (<any>current)[PropertySymbol.host] || null;
 			}
-			cache.querySelector = new Map();
 		}
 
-		if (cache.querySelectorAll.size) {
-			for (const item of cache.querySelectorAll.values()) {
-				if (item.result) {
-					item.result = null;
+		if (cache !== null) {
+			if (cache.querySelector.size) {
+				for (const item of cache.querySelector.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.querySelector.clear();
 			}
-			cache.querySelectorAll = new Map();
-		}
 
-		if (cache.matches.size) {
-			for (const item of cache.matches.values()) {
-				if (item.result) {
-					item.result = null;
+			if (cache.querySelectorAll.size) {
+				for (const item of cache.querySelectorAll.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.querySelectorAll.clear();
 			}
-			cache.matches = new Map();
-		}
 
-		if (cache.elementsByTagName.size) {
-			for (const item of cache.elementsByTagName.values()) {
-				if (item.result) {
-					item.result = null;
+			if (cache.matches.size) {
+				for (const item of cache.matches.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.matches.clear();
 			}
-			cache.elementsByTagName = new Map();
-		}
 
-		if (cache.elementsByTagNameNS.size) {
-			for (const item of cache.elementsByTagNameNS.values()) {
-				if (item.result) {
-					item.result = null;
+			if (cache.elementsByTagName.size) {
+				for (const item of cache.elementsByTagName.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.elementsByTagName.clear();
 			}
-			cache.elementsByTagNameNS = new Map();
-		}
 
-		if (cache.elementByTagName.size) {
-			for (const item of cache.elementByTagName.values()) {
-				if (item.result) {
-					item.result = null;
+			if (cache.elementsByTagNameNS.size) {
+				for (const item of cache.elementsByTagNameNS.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.elementsByTagNameNS.clear();
 			}
-			cache.elementByTagName = new Map();
-		}
 
-		if (cache.elementById.size) {
-			for (const item of cache.elementById.values()) {
-				if (item.result) {
-					item.result = null;
+			if (cache.elementByTagName.size) {
+				for (const item of cache.elementByTagName.values()) {
+					if (item.result) {
+						item.result = null;
+					}
 				}
+				cache.elementByTagName.clear();
 			}
-			cache.elementById = new Map();
+
+			if (cache.elementById.size) {
+				for (const item of cache.elementById.values()) {
+					if (item.result) {
+						item.result = null;
+					}
+				}
+				cache.elementById.clear();
+			}
+
+			if (cache.computedStyle?.result) {
+				cache.computedStyle.result = null;
+			}
 		}
 
-		if (cache.computedStyle?.result) {
-			cache.computedStyle.result = null;
+		const csCache = this[PropertySymbol.computedStyleCache];
+		if (csCache !== null) {
+			csCache.result = null;
+			this[PropertySymbol.computedStyleCache] = null;
 		}
 
-		const affectsCache = this[PropertySymbol.affectsCache];
-
-		if (affectsCache.length) {
-			for (const item of affectsCache) {
-				item.result = null;
+		if (affectsCache !== null && affectsCache.length) {
+			for (let i = 0, max = affectsCache.length; i < max; i++) {
+				affectsCache[i].result = null;
 			}
-			this[PropertySymbol.affectsCache] = [];
+			affectsCache.length = 0;
 		}
 	}
 
@@ -964,54 +1398,137 @@ export default class Node extends EventTarget {
 	public [PropertySymbol.connectedToNode](): void {
 		const parentNode = this[PropertySymbol.parentNode];
 		const parent = parentNode || (<any>this)[PropertySymbol.host];
+		const parentConnected = parent[PropertySymbol.isConnected];
+		const wasConnected = this[PropertySymbol.isConnected];
 		let isConnected = false;
 		let isDisconnected = false;
 
-		if (!this[PropertySymbol.isConnected] && parent[PropertySymbol.isConnected]) {
+		if (!wasConnected && parentConnected) {
 			this[PropertySymbol.isConnected] = true;
 			isConnected = true;
-		} else if (this[PropertySymbol.isConnected] && !parent[PropertySymbol.isConnected]) {
+		} else if (wasConnected && !parentConnected) {
 			this[PropertySymbol.isConnected] = false;
 			isDisconnected = true;
 		}
 
-		this[PropertySymbol.ownerDocument] = parent[PropertySymbol.ownerDocument] || <Document>parent;
-		this[PropertySymbol.window] =
-			parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
+		const parentOwnerDocument = parent[PropertySymbol.ownerDocument] || <Document>parent;
+		let ownerDocChanged = false;
+		if (this[PropertySymbol.ownerDocument] !== parentOwnerDocument) {
+			this[PropertySymbol.ownerDocument] = parentOwnerDocument;
+			this[PropertySymbol.window] =
+				parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
+			ownerDocChanged = true;
+		}
 
+		let rootNodeChanged = false;
+		let parentHasSpecial = false;
 		if (parentNode) {
-			if (this[PropertySymbol.nodeType] !== NodeTypeEnum.documentFragmentNode) {
+			if (
+				parentNode[PropertySymbol.rootNode] !== this[PropertySymbol.rootNode] &&
+				this[PropertySymbol.nodeType] !== NodeTypeEnum.documentFragmentNode
+			) {
 				this[PropertySymbol.rootNode] = parentNode[PropertySymbol.rootNode];
+				rootNodeChanged = true;
 			}
 
-			const tagName = (<any>this)[PropertySymbol.tagName];
+			if (
+				parentNode[PropertySymbol.styleNode] ||
+				parentNode[PropertySymbol.textAreaNode] ||
+				parentNode[PropertySymbol.formNode] ||
+				parentNode[PropertySymbol.selectNode]
+			) {
+				parentHasSpecial = true;
+				const tagName = (<any>this)[PropertySymbol.tagName];
 
-			if (parentNode[PropertySymbol.styleNode] && tagName !== 'STYLE') {
-				this[PropertySymbol.styleNode] = parentNode[PropertySymbol.styleNode];
-			}
+				if (parentNode[PropertySymbol.styleNode] && tagName !== 'STYLE') {
+					this[PropertySymbol.styleNode] = parentNode[PropertySymbol.styleNode];
+				}
 
-			if (parentNode[PropertySymbol.textAreaNode] && tagName !== 'TEXTAREA') {
-				this[PropertySymbol.textAreaNode] = parentNode[PropertySymbol.textAreaNode];
-			}
+				if (parentNode[PropertySymbol.textAreaNode] && tagName !== 'TEXTAREA') {
+					this[PropertySymbol.textAreaNode] = parentNode[PropertySymbol.textAreaNode];
+				}
 
-			if (parentNode[PropertySymbol.formNode] && tagName !== 'FORM') {
-				this[PropertySymbol.formNode] = parentNode[PropertySymbol.formNode];
-			}
+				if (parentNode[PropertySymbol.formNode] && tagName !== 'FORM') {
+					this[PropertySymbol.formNode] = parentNode[PropertySymbol.formNode];
+				}
 
-			if (parentNode[PropertySymbol.selectNode] && tagName !== 'SELECT') {
-				this[PropertySymbol.selectNode] = parentNode[PropertySymbol.selectNode];
+				if (parentNode[PropertySymbol.selectNode] && tagName !== 'SELECT') {
+					this[PropertySymbol.selectNode] = parentNode[PropertySymbol.selectNode];
+				}
+
+				if (this[PropertySymbol.nodeType] === NodeTypeEnum.textNode) {
+					if (this[PropertySymbol.textAreaNode]) {
+						this[PropertySymbol.textAreaNode][PropertySymbol.resetSelection]();
+					}
+					if (this[PropertySymbol.styleNode] && (<any>this)[PropertySymbol.data]) {
+						this[PropertySymbol.styleNode][PropertySymbol.updateSheet]();
+					}
+				}
 			}
 		}
 
-		// HTMLFormElement and HTMLSelectElement return a Proxy from their constructor.
-		// The proxy is the identity handed out by the public API, so it has to be stored
-		// as the parent of the child nodes, the same way as in appendChild() and insertBefore().
-		const self = this[PropertySymbol.proxy] || this;
+		if (
+			!isConnected &&
+			!isDisconnected &&
+			!ownerDocChanged &&
+			!rootNodeChanged &&
+			!parentHasSpecial
+		) {
+			return;
+		}
 
-		const childNodes = this[PropertySymbol.nodeArray].slice();
-		for (let i = 0, max = childNodes.length; i < max; i++) {
-			childNodes[i][PropertySymbol.parentNode] = self;
-			childNodes[i][PropertySymbol.connectedToNode]();
+		const nodeArray = this[PropertySymbol.nodeArray];
+		const childLen = nodeArray.length;
+		if (childLen > 0) {
+			// HTMLFormElement and HTMLSelectElement return a Proxy from their constructor.
+			// The proxy is the identity handed out by the public API, so it has to be stored
+			// as the parent of the child nodes, the same way as in appendChild() and insertBefore().
+			const self = this[PropertySymbol.proxy] || this;
+			const hasSpecial =
+				this[PropertySymbol.styleNode] !== null ||
+				this[PropertySymbol.textAreaNode] !== null ||
+				this[PropertySymbol.formNode] !== null ||
+				this[PropertySymbol.selectNode] !== null;
+			const myRootNode = this[PropertySymbol.rootNode];
+
+			if (childLen === 1) {
+				const child = nodeArray[0];
+				if (child[PropertySymbol.parentNode] !== self) {
+					child[PropertySymbol.parentNode] = self;
+				}
+				if (
+					child[PropertySymbol.nodeType] === NodeTypeEnum.textNode &&
+					!hasSpecial &&
+					child[PropertySymbol.ownerDocument] === parentOwnerDocument
+				) {
+					child[PropertySymbol.isConnected] = parentConnected;
+					if (child[PropertySymbol.rootNode] !== myRootNode) {
+						child[PropertySymbol.rootNode] = myRootNode;
+					}
+				} else {
+					child[PropertySymbol.connectedToNode]();
+				}
+			} else {
+				const childNodes = isConnected || isDisconnected ? nodeArray.slice() : nodeArray;
+				for (let i = 0; i < childLen; i++) {
+					const child = childNodes[i];
+					if (child[PropertySymbol.parentNode] !== self) {
+						child[PropertySymbol.parentNode] = self;
+					}
+					if (
+						child[PropertySymbol.nodeType] === NodeTypeEnum.textNode &&
+						!hasSpecial &&
+						child[PropertySymbol.ownerDocument] === parentOwnerDocument
+					) {
+						child[PropertySymbol.isConnected] = parentConnected;
+						if (child[PropertySymbol.rootNode] !== myRootNode) {
+							child[PropertySymbol.rootNode] = myRootNode;
+						}
+					} else {
+						child[PropertySymbol.connectedToNode]();
+					}
+				}
+			}
 		}
 
 		// eslint-disable-next-line
@@ -1031,41 +1548,117 @@ export default class Node extends EventTarget {
 	 * Called when disconnected from a node.
 	 */
 	public [PropertySymbol.disconnectedFromNode](): void {
-		if (this[PropertySymbol.nodeType] !== NodeTypeEnum.documentFragmentNode) {
+		const hadRootNode = this[PropertySymbol.rootNode] !== null;
+		if (hadRootNode && this[PropertySymbol.nodeType] !== NodeTypeEnum.documentFragmentNode) {
 			this[PropertySymbol.rootNode] = null;
 		}
 
 		const tagName = (<any>this)[PropertySymbol.tagName];
+		let hadSpecial = false;
 
-		if (tagName !== 'STYLE') {
+		if (this[PropertySymbol.styleNode] !== null && tagName !== 'STYLE') {
 			this[PropertySymbol.styleNode] = null;
+			hadSpecial = true;
 		}
 
-		if (tagName !== 'TEXTAREA') {
+		if (this[PropertySymbol.textAreaNode] !== null && tagName !== 'TEXTAREA') {
 			this[PropertySymbol.textAreaNode] = null;
+			hadSpecial = true;
 		}
 
-		if (tagName !== 'FORM') {
+		if (this[PropertySymbol.formNode] !== null && tagName !== 'FORM') {
 			this[PropertySymbol.formNode] = null;
+			hadSpecial = true;
 		}
 
-		if (tagName !== 'SELECT') {
+		if (this[PropertySymbol.selectNode] !== null && tagName !== 'SELECT') {
 			this[PropertySymbol.selectNode] = null;
+			hadSpecial = true;
 		}
 
-		if (this[PropertySymbol.isConnected]) {
+		const wasConnected = this[PropertySymbol.isConnected];
+		if (wasConnected) {
 			this[PropertySymbol.isConnected] = false;
 			this[PropertySymbol.disconnectedFromDocument]();
 		}
 
-		const childNodes = this[PropertySymbol.nodeArray].slice();
-		const self = this[PropertySymbol.proxy] || this;
-		for (let i = 0, max = childNodes.length; i < max; i++) {
-			const child = childNodes[i];
-			// Additional check to ensure that the child is still connected to this node before calling connectedToNode
-			if (child[PropertySymbol.parentNode] === self) {
-				// We call connectedToNode() to update the child's connection state and trigger any necessary callbacks
-				child[PropertySymbol.connectedToNode]();
+		if (wasConnected || hadRootNode || hadSpecial) {
+			const nodeArray = this[PropertySymbol.nodeArray];
+			const childLen = nodeArray.length;
+			if (childLen > 0) {
+				const self = this[PropertySymbol.proxy] || this;
+				const hasSelfSpecial =
+					this[PropertySymbol.styleNode] !== null ||
+					this[PropertySymbol.textAreaNode] !== null ||
+					this[PropertySymbol.formNode] !== null ||
+					this[PropertySymbol.selectNode] !== null;
+				if (
+					wasConnected &&
+					!hasSelfSpecial &&
+					this[PropertySymbol.window].customElements[PropertySymbol.registry].size === 0
+				) {
+					const ownerDoc = this[PropertySymbol.ownerDocument];
+					const win = this[PropertySymbol.window];
+					const activeElement = ownerDoc ? ownerDoc[PropertySymbol.activeElement] : null;
+					const defaultHtmlDfd = win.HTMLElement.prototype[PropertySymbol.disconnectedFromDocument];
+					const defaultElDfd = win.Element.prototype[PropertySymbol.disconnectedFromDocument];
+					if (childLen === 1) {
+						const child = nodeArray[0];
+						if (child[PropertySymbol.parentNode] === self) {
+							fastDisconnectSubtree(
+								child,
+								ownerDoc,
+								win,
+								activeElement,
+								defaultHtmlDfd,
+								defaultElDfd
+							);
+						}
+					} else {
+						for (let i = 0; i < childLen; i++) {
+							const child = nodeArray[i];
+							if (child && child[PropertySymbol.parentNode] === self) {
+								fastDisconnectSubtree(
+									child,
+									ownerDoc,
+									win,
+									activeElement,
+									defaultHtmlDfd,
+									defaultElDfd
+								);
+							}
+						}
+					}
+				} else if (childLen === 1) {
+					const child = nodeArray[0];
+					if (child[PropertySymbol.parentNode] === self) {
+						if (child[PropertySymbol.nodeType] === NodeTypeEnum.textNode && !hasSelfSpecial) {
+							child[PropertySymbol.isConnected] = false;
+							if (child[PropertySymbol.rootNode] !== null) {
+								child[PropertySymbol.rootNode] = null;
+							}
+						} else {
+							child[PropertySymbol.connectedToNode]();
+						}
+					}
+				} else {
+					const childNodes = wasConnected ? nodeArray.slice() : nodeArray;
+					for (let i = 0; i < childLen; i++) {
+						const child = childNodes[i];
+						// Additional check to ensure that the child is still connected to this node before calling connectedToNode
+						if (child[PropertySymbol.parentNode] === self) {
+							if (child[PropertySymbol.nodeType] === NodeTypeEnum.textNode && !hasSelfSpecial) {
+								child[PropertySymbol.isConnected] = false;
+								if (child[PropertySymbol.rootNode] !== null) {
+									child[PropertySymbol.rootNode] = null;
+								}
+							} else {
+								// We call connectedToNode() to update the child's connection state and trigger any necessary callbacks
+								child[PropertySymbol.connectedToNode]();
+							}
+						}
+					}
+				}
 			}
 		}
 
@@ -1109,26 +1702,56 @@ export default class Node extends EventTarget {
 	public override [PropertySymbol.destroy](): void {
 		super[PropertySymbol.destroy]();
 
-		this[PropertySymbol.isConnected] = false;
-
-		for (let i = 0, max = this[PropertySymbol.nodeArray].length; i < max; i++) {
-			this[PropertySymbol.nodeArray][i][PropertySymbol.destroy]();
+		if (this[PropertySymbol.isConnected]) {
+			this[PropertySymbol.isConnected] = false;
 		}
 
-		this[PropertySymbol.mutationListeners] = [];
-		this[PropertySymbol.parentNode] = null;
-		this[PropertySymbol.rootNode] = null;
-		this[PropertySymbol.styleNode] = null;
-		this[PropertySymbol.textAreaNode] = null;
-		this[PropertySymbol.formNode] = null;
-		this[PropertySymbol.selectNode] = null;
-		this[PropertySymbol.mutationListeners] = [];
-		this[PropertySymbol.nodeArray] = [];
-		this[PropertySymbol.elementArray] = [];
-		this[PropertySymbol.childNodes] = null;
-		this[PropertySymbol.assignedToSlot] = null;
+		const nodeArray = this[PropertySymbol.nodeArray];
+		for (let i = 0, max = nodeArray.length; i < max; i++) {
+			nodeArray[i][PropertySymbol.destroy]();
+		}
 
-		this[PropertySymbol.clearCache]();
+		if (this[PropertySymbol.mutationListeners] !== EMPTY_ARRAY) {
+			this[PropertySymbol.mutationListeners] = EMPTY_ARRAY;
+		}
+		if (this[PropertySymbol.parentNode] !== null) {
+			this[PropertySymbol.parentNode] = null;
+		}
+		if (this[PropertySymbol.rootNode] !== null) {
+			this[PropertySymbol.rootNode] = null;
+		}
+		if (this[PropertySymbol.styleNode] !== null) {
+			this[PropertySymbol.styleNode] = null;
+		}
+		if (this[PropertySymbol.textAreaNode] !== null) {
+			this[PropertySymbol.textAreaNode] = null;
+		}
+		if (this[PropertySymbol.formNode] !== null) {
+			this[PropertySymbol.formNode] = null;
+		}
+		if (this[PropertySymbol.selectNode] !== null) {
+			this[PropertySymbol.selectNode] = null;
+		}
+		if (nodeArray !== EMPTY_ARRAY) {
+			this[PropertySymbol.nodeArray] = EMPTY_ARRAY;
+		}
+		if (this[PropertySymbol.elementArray] !== EMPTY_ARRAY) {
+			this[PropertySymbol.elementArray] = EMPTY_ARRAY;
+		}
+		if (this[PropertySymbol.childNodes] !== null) {
+			this[PropertySymbol.childNodes] = null;
+		}
+		if (this[PropertySymbol.assignedToSlot] !== null) {
+			this[PropertySymbol.assignedToSlot] = null;
+		}
+
+		if (
+			this[PropertySymbol.cacheData] !== null ||
+			this[PropertySymbol.affectsCacheList] !== null ||
+			this[PropertySymbol.computedStyleCache] !== null
+		) {
+			this[PropertySymbol.clearCache]();
+		}
 	}
 
 	/**
@@ -1371,3 +1994,23 @@ export default class Node extends EventTarget {
 	NodeDocumentPositionEnum.implementationSpecific;
 (<NodeDocumentPositionEnum>Node.prototype.DOCUMENT_POSITION_PRECEDING) =
 	NodeDocumentPositionEnum.preceding;
+
+// Default internal properties on prototype to avoid overflowing V8 in-object property slots.
+Node.prototype[PropertySymbol.isConnected] = false;
+Node.prototype[PropertySymbol.parentNode] = null;
+Node.prototype[PropertySymbol.rootNode] = null;
+Node.prototype[PropertySymbol.styleNode] = null;
+Node.prototype[PropertySymbol.textAreaNode] = null;
+Node.prototype[PropertySymbol.formNode] = null;
+Node.prototype[PropertySymbol.selectNode] = null;
+Node.prototype[PropertySymbol.mutationListeners] = EMPTY_ARRAY;
+Node.prototype[PropertySymbol.nodeArray] = EMPTY_ARRAY;
+Node.prototype[PropertySymbol.elementArray] = EMPTY_ARRAY;
+Node.prototype[PropertySymbol.childNodes] = null;
+Node.prototype[PropertySymbol.assignedToSlot] = null;
+Node.prototype[PropertySymbol.cacheData] = null;
+Node.prototype[PropertySymbol.affectsCacheList] = null;
+Node.prototype[PropertySymbol.computedStyleCache] = null;
+Node.prototype[PropertySymbol.proxy] = null;
+Node.prototype[PropertySymbol.subtreeVersion] = 0;
+Node.prototype[PropertySymbol.styleElements] = null;

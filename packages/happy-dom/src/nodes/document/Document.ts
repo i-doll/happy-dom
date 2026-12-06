@@ -40,6 +40,17 @@ import type HTMLFormElement from '../html-form-element/HTMLFormElement.js';
 import type HTMLAnchorElement from '../html-anchor-element/HTMLAnchorElement.js';
 import type HTMLAreaElement from '../html-area-element/HTMLAreaElement.js';
 import HTMLElementConfig from '../../config/HTMLElementConfig.js';
+
+const HTML_TAG_MAP = new Map<string, { lower: string; upper: string; className: string }>();
+for (const tag of Object.keys(HTMLElementConfig)) {
+	const entry = {
+		lower: tag,
+		upper: tag.toUpperCase(),
+		className: (<any>HTMLElementConfig)[tag].className
+	};
+	HTML_TAG_MAP.set(tag, entry);
+	HTML_TAG_MAP.set(entry.upper, entry);
+}
 import type HTMLHtmlElement from '../html-html-element/HTMLHtmlElement.js';
 import type HTMLBodyElement from '../html-body-element/HTMLBodyElement.js';
 import type HTMLHeadElement from '../html-head-element/HTMLHeadElement.js';
@@ -72,7 +83,7 @@ export default class Document extends Node {
 	public [PropertySymbol.nodeType] = NodeTypeEnum.documentNode;
 	public [PropertySymbol.isConnected] = true;
 	public [PropertySymbol.adoptedStyleSheets]: CSSStyleSheet[] = [];
-	public [PropertySymbol.implementation] = new DOMImplementation(this);
+	public declare [PropertySymbol.implementation]: DOMImplementation;
 	public [PropertySymbol.readyState] = DocumentReadyStateEnum.interactive;
 	public [PropertySymbol.referrer] = '';
 	public [PropertySymbol.defaultView]: BrowserWindow | null = null;
@@ -82,15 +93,17 @@ export default class Document extends Node {
 	public [PropertySymbol.ownerDocument]: Document = <Document>(<unknown>null);
 	public [PropertySymbol.elementIdMap]: Map<
 		string,
-		{ htmlCollection: HTMLCollection<Element> | null; elements: Element[] }
+		Element | { htmlCollection: HTMLCollection<Element> | null; elements: Element[] }
 	> = new Map();
 	public [PropertySymbol.contentType]: string = 'text/html';
 	public [PropertySymbol.xmlProcessingInstruction]: ProcessingInstruction | null = null;
-	public [PropertySymbol.preloads]: Map<string, PreloadEntry> = new Map();
-	public [PropertySymbol.propertyEventListeners]: Map<string, ((event: Event) => void) | null> =
-		new Map();
+	public declare [PropertySymbol.preloads]: Map<string, PreloadEntry>;
+	public declare [PropertySymbol.propertyEventListeners]: Map<
+		string,
+		((event: Event) => void) | null
+	>;
 	public [PropertySymbol.selection]: Selection | null = null;
-	public [PropertySymbol.timeline]: DocumentTimeline = new DocumentTimeline();
+	public declare [PropertySymbol.timeline]: DocumentTimeline;
 	public declare cloneNode: (deep?: boolean) => Document;
 
 	// Events
@@ -1119,10 +1132,9 @@ export default class Document extends Node {
 	 */
 	public get children(): HTMLCollection<Element> {
 		if (!this[PropertySymbol.children]) {
-			const elements = this[PropertySymbol.elementArray];
 			this[PropertySymbol.children] = new HTMLCollection<Element>(
 				PropertySymbol.illegalConstructor,
-				() => elements
+				() => this[PropertySymbol.elementArray]
 			);
 		}
 		return this[PropertySymbol.children];
@@ -1853,6 +1865,23 @@ export default class Document extends Node {
 	 * @returns Element.
 	 */
 	public createElement(qualifiedName: string, options?: { is?: string }): HTMLElement {
+		if (!options && typeof qualifiedName === 'string') {
+			const entry = HTML_TAG_MAP.get(qualifiedName);
+			if (entry) {
+				const window = this[PropertySymbol.window];
+				const registry = window.customElements[PropertySymbol.registry];
+				if (!registry || registry.size === 0) {
+					const elementClass = (<any>window)[entry.className];
+					if (elementClass) {
+						const element = NodeFactory.createNode<HTMLElement>(this, elementClass);
+						element[PropertySymbol.tagName] = entry.upper;
+						element[PropertySymbol.localName] = entry.lower;
+						element[PropertySymbol.namespaceURI] = NamespaceURI.html;
+						return element;
+					}
+				}
+			}
+		}
 		return <HTMLElement>(
 			this.createElementNS(
 				NamespaceURI.html,
@@ -1923,7 +1952,9 @@ export default class Document extends Node {
 	): Element {
 		const window = this[PropertySymbol.window];
 
-		qualifiedName = String(qualifiedName);
+		if (typeof qualifiedName !== 'string') {
+			qualifiedName = String(qualifiedName);
+		}
 
 		if (!qualifiedName) {
 			throw new window.DOMException(
@@ -1931,11 +1962,74 @@ export default class Document extends Node {
 			);
 		}
 
-		const parts = qualifiedName.split(':');
-		const localName = parts[1] ?? parts[0];
-		const prefix = parts[1] ? parts[0] : null;
+		const colonIndex = qualifiedName.indexOf(':');
+		const localName = colonIndex !== -1 ? qualifiedName.slice(colonIndex + 1) : qualifiedName;
+		const prefix = colonIndex !== -1 ? qualifiedName.slice(0, colonIndex) : null;
 
 		switch (namespaceURI) {
+			case NamespaceURI.html:
+				// Custom HTML element
+				// If a polyfill is used, [PropertySymbol.registry] may be undefined
+				const registry = window.customElements[PropertySymbol.registry];
+				if (registry && registry.size > 0) {
+					const customElementDefinition = registry.get(
+						options && options.is ? String(options.is) : qualifiedName
+					);
+
+					if (customElementDefinition) {
+						const element = new customElementDefinition.elementClass();
+						element[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
+						element[PropertySymbol.localName] = localName;
+						if (prefix) {
+							element[PropertySymbol.prefix] = prefix;
+						}
+						element[PropertySymbol.namespaceURI] = namespaceURI;
+						if (options && options.is) {
+							element[PropertySymbol.isValue] = String(options.is);
+						}
+						return element;
+					}
+				}
+
+				const htmlConfig = HTMLElementConfig[qualifiedName];
+				const elementClass: typeof HTMLElement | null = htmlConfig
+					? (<any>window)[htmlConfig.className]
+					: null;
+
+				// Known HTML element
+				if (elementClass) {
+					const element = NodeFactory.createNode<Element>(this, elementClass);
+
+					element[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
+					element[PropertySymbol.localName] = localName;
+					if (prefix) {
+						element[PropertySymbol.prefix] = prefix;
+					}
+					element[PropertySymbol.namespaceURI] = namespaceURI;
+					if (options && options.is) {
+						element[PropertySymbol.isValue] = String(options.is);
+					}
+
+					return element;
+				}
+
+				// Unknown HTML element (if it has an hyphen in the name, it is a custom element that hasn't been defined yet)
+				const unknownElementClass =
+					qualifiedName.indexOf('-') !== -1 ? window.HTMLElement : window.HTMLUnknownElement;
+
+				const unknownElement = NodeFactory.createNode<Element>(this, unknownElementClass);
+
+				unknownElement[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
+				unknownElement[PropertySymbol.localName] = localName;
+				if (prefix) {
+					unknownElement[PropertySymbol.prefix] = prefix;
+				}
+				unknownElement[PropertySymbol.namespaceURI] = namespaceURI;
+				if (options && options.is) {
+					unknownElement[PropertySymbol.isValue] = String(options.is);
+				}
+
+				return unknownElement;
 			case NamespaceURI.svg:
 				const config = SVGElementConfig[qualifiedName.toLowerCase()];
 				const svgElementClass: typeof SVGElement =
@@ -1947,67 +2041,27 @@ export default class Document extends Node {
 
 				svgElement[PropertySymbol.tagName] = qualifiedName;
 				svgElement[PropertySymbol.localName] = localName;
-				svgElement[PropertySymbol.prefix] = prefix;
+				if (prefix) {
+					svgElement[PropertySymbol.prefix] = prefix;
+				}
 				svgElement[PropertySymbol.namespaceURI] = namespaceURI;
-				svgElement[PropertySymbol.isValue] = options && options.is ? String(options.is) : null;
+				if (options && options.is) {
+					svgElement[PropertySymbol.isValue] = String(options.is);
+				}
 
 				return svgElement;
-			case NamespaceURI.html:
-				// Custom HTML element
-				// If a polyfill is used, [PropertySymbol.registry] may be undefined
-				const customElementDefinition = window.customElements[PropertySymbol.registry]?.get(
-					options && options.is ? String(options.is) : qualifiedName
-				);
-
-				if (customElementDefinition) {
-					const element = new customElementDefinition.elementClass();
-					element[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
-					element[PropertySymbol.localName] = localName;
-					element[PropertySymbol.prefix] = prefix;
-					element[PropertySymbol.namespaceURI] = namespaceURI;
-					element[PropertySymbol.isValue] = options && options.is ? String(options.is) : null;
-					return element;
-				}
-
-				const elementClass: typeof HTMLElement = HTMLElementConfig[qualifiedName]
-					? (<any>window)[HTMLElementConfig[qualifiedName].className]
-					: null;
-
-				// Known HTML element
-				if (elementClass) {
-					const element = NodeFactory.createNode<Element>(this, elementClass);
-
-					element[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
-					element[PropertySymbol.localName] = localName;
-					element[PropertySymbol.prefix] = prefix;
-					element[PropertySymbol.namespaceURI] = namespaceURI;
-					element[PropertySymbol.isValue] = options && options.is ? String(options.is) : null;
-
-					return element;
-				}
-
-				// Unknown HTML element (if it has an hyphen in the name, it is a custom element that hasn't been defined yet)
-				const unknownElementClass = qualifiedName.includes('-')
-					? window.HTMLElement
-					: window.HTMLUnknownElement;
-
-				const unknownElement = NodeFactory.createNode<Element>(this, unknownElementClass);
-
-				unknownElement[PropertySymbol.tagName] = StringUtility.asciiUpperCase(qualifiedName);
-				unknownElement[PropertySymbol.localName] = localName;
-				unknownElement[PropertySymbol.prefix] = prefix;
-				unknownElement[PropertySymbol.namespaceURI] = namespaceURI;
-				unknownElement[PropertySymbol.isValue] = options && options.is ? String(options.is) : null;
-
-				return unknownElement;
 			default:
 				const element = NodeFactory.createNode<Element>(this, Element);
 
 				element[PropertySymbol.tagName] = qualifiedName;
 				element[PropertySymbol.localName] = localName;
-				element[PropertySymbol.prefix] = prefix;
+				if (prefix) {
+					element[PropertySymbol.prefix] = prefix;
+				}
 				element[PropertySymbol.namespaceURI] = namespaceURI;
-				element[PropertySymbol.isValue] = options && options.is ? String(options.is) : null;
+				if (options && options.is) {
+					element[PropertySymbol.isValue] = String(options.is);
+				}
 
 				return element;
 		}
@@ -2112,11 +2166,15 @@ export default class Document extends Node {
 		const attribute = NodeFactory.createNode(this, this[PropertySymbol.window].Attr);
 
 		const name = StringUtility.asciiLowerCase(qualifiedName);
-		const parts = name.split(':');
+		const colonIndex = name.indexOf(':');
 
 		attribute[PropertySymbol.name] = name;
-		attribute[PropertySymbol.localName] = parts[1] ?? name;
-		attribute[PropertySymbol.prefix] = parts[1] ? parts[0] : null;
+		if (colonIndex !== -1) {
+			attribute[PropertySymbol.localName] = name.slice(colonIndex + 1);
+			attribute[PropertySymbol.prefix] = name.slice(0, colonIndex);
+		} else {
+			attribute[PropertySymbol.localName] = name;
+		}
 
 		return attribute;
 	}
@@ -2290,8 +2348,12 @@ export default class Document extends Node {
 		this[PropertySymbol.links] = null;
 		this[PropertySymbol.elementIdMap].clear();
 		this[PropertySymbol.xmlProcessingInstruction] = null;
-		this[PropertySymbol.preloads].clear();
-		this[PropertySymbol.propertyEventListeners].clear();
+		if (Object.prototype.hasOwnProperty.call(this, PropertySymbol.preloads)) {
+			this[PropertySymbol.preloads].clear();
+		}
+		if (Object.prototype.hasOwnProperty.call(this, PropertySymbol.propertyEventListeners)) {
+			this[PropertySymbol.propertyEventListeners].clear();
+		}
 		this[PropertySymbol.selection] = null;
 	}
 
@@ -2308,3 +2370,82 @@ export default class Document extends Node {
 		}
 	}
 }
+
+Object.defineProperties(Document.prototype, {
+	[PropertySymbol.implementation]: {
+		configurable: true,
+		get(this: Document) {
+			const val = new DOMImplementation(this);
+			Object.defineProperty(this, PropertySymbol.implementation, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+			return val;
+		},
+		set(this: Document, val: DOMImplementation) {
+			Object.defineProperty(this, PropertySymbol.implementation, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+		}
+	},
+	[PropertySymbol.timeline]: {
+		configurable: true,
+		get(this: Document) {
+			const val = new DocumentTimeline();
+			Object.defineProperty(this, PropertySymbol.timeline, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+			return val;
+		},
+		set(this: Document, val: DocumentTimeline) {
+			Object.defineProperty(this, PropertySymbol.timeline, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+		}
+	},
+	[PropertySymbol.preloads]: {
+		configurable: true,
+		get(this: Document) {
+			const val = new Map<string, PreloadEntry>();
+			Object.defineProperty(this, PropertySymbol.preloads, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+			return val;
+		},
+		set(this: Document, val: Map<string, PreloadEntry>) {
+			Object.defineProperty(this, PropertySymbol.preloads, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+		}
+	},
+	[PropertySymbol.propertyEventListeners]: {
+		configurable: true,
+		get(this: Document) {
+			const val = new Map<string, ((event: Event) => void) | null>();
+			Object.defineProperty(this, PropertySymbol.propertyEventListeners, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+			return val;
+		},
+		set(this: Document, val: Map<string, ((event: Event) => void) | null>) {
+			Object.defineProperty(this, PropertySymbol.propertyEventListeners, {
+				value: val,
+				writable: true,
+				configurable: true
+			});
+		}
+	}
+});

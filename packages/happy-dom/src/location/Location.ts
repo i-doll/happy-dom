@@ -3,6 +3,8 @@ import HashChangeEvent from '../event/events/HashChangeEvent.js';
 import HistoryScrollRestorationEnum from '../history/HistoryScrollRestorationEnum.js';
 import * as PropertySymbol from '../PropertySymbol.js';
 
+const ABOUT_BLANK_URL = new URL('about:blank');
+
 /**
  * Location.
  */
@@ -27,7 +29,7 @@ export default class Location {
 			throw new TypeError('Illegal constructor');
 		}
 		this.#browserFrame = browserFrame;
-		this.#url = new URL(url);
+		this.#url = url === 'about:blank' ? ABOUT_BLANK_URL : new URL(url);
 	}
 
 	/**
@@ -279,7 +281,11 @@ export default class Location {
 		const oldURL = this.#url.href;
 		const oldHash = this.#url.hash;
 
-		this.#url.href = url;
+		if (this.#url === ABOUT_BLANK_URL) {
+			this.#url = new URL(url);
+		} else {
+			this.#url.href = url;
+		}
 
 		if (this.#url.hash !== oldHash) {
 			const newURL = this.#url.href;
