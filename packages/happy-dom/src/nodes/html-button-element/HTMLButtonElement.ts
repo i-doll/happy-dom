@@ -370,12 +370,12 @@ export default class HTMLButtonElement extends HTMLElement {
 	/**
 	 * Runs the activation behavior after a "click" event has been dispatched to the button or one of its descendants.
 	 *
-	 * A disabled button has no activation behavior, but its event listeners are still called.
+	 * A disabled button (also when disabled by a <fieldset>) has no activation behavior, but its event listeners are still called.
 	 *
 	 * @see https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
 	 */
 	public override [PropertySymbol.activationBehavior](): void {
-		if (this.disabled) {
+		if (HTMLElementUtility.isEffectivelyDisabled(this)) {
 			return;
 		}
 

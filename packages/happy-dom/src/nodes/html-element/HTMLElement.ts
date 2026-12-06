@@ -34,6 +34,13 @@ const DISABLEABLE_FORM_CONTROLS = new Set([
 ]);
 
 /**
+ * Tag names of form controls that are also disabled by a disabled <fieldset> ancestor.
+ *
+ * @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-disabled
+ */
+const FIELDSET_DISABLEABLE_FORM_CONTROLS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA']);
+
+/**
  * HTML Element.
  *
  * Reference:
@@ -1209,9 +1216,12 @@ export default class HTMLElement extends Element {
 	 * @see https://html.spec.whatwg.org/multipage/interaction.html#dom-click
 	 */
 	public click(): void {
+		const tagName = <string>this[PropertySymbol.tagName];
 		if (
-			DISABLEABLE_FORM_CONTROLS.has(<string>this[PropertySymbol.tagName]) &&
-			(<HTMLElement & { disabled?: boolean }>this).disabled
+			DISABLEABLE_FORM_CONTROLS.has(tagName) &&
+			((<HTMLElement & { disabled?: boolean }>this).disabled ||
+				(FIELDSET_DISABLEABLE_FORM_CONTROLS.has(tagName) &&
+					HTMLElementUtility.isEffectivelyDisabled(this)))
 		) {
 			return;
 		}

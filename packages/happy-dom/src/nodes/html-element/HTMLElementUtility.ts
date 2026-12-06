@@ -194,7 +194,9 @@ export default class HTMLElementUtility {
 				const legend = ancestor[PropertySymbol.elementArray].find(
 					(child) => child[PropertySymbol.tagName] === 'LEGEND'
 				);
-				return !legend || !legend.contains(element);
+				if (!legend || !legend.contains(element)) {
+					return true;
+				}
 			}
 			ancestor = ancestor.parentElement;
 		}
