@@ -1004,6 +1004,21 @@ export default class Node extends EventTarget {
 			);
 		}
 
+		const nodeIterators = (node[PropertySymbol.ownerDocument] || <Document>node)[
+			PropertySymbol.nodeIterators
+		];
+
+		if (nodeIterators !== null && nodeIterators.size) {
+			for (const nodeIteratorRef of nodeIterators) {
+				const nodeIterator = nodeIteratorRef.deref();
+				if (nodeIterator) {
+					nodeIterator[PropertySymbol.preRemovingSteps](node);
+				} else {
+					nodeIterators.delete(nodeIteratorRef);
+				}
+			}
+		}
+
 		const mutationListeners = this[PropertySymbol.mutationListeners];
 		const hasMutationListeners = mutationListeners.length > 0;
 		const previousSibling = hasMutationListeners ? node.previousSibling : null;
@@ -1498,6 +1513,26 @@ export default class Node extends EventTarget {
 		const parentOwnerDocument = parent[PropertySymbol.ownerDocument] || <Document>parent;
 		let ownerDocChanged = false;
 		if (this[PropertySymbol.ownerDocument] !== parentOwnerDocument) {
+			const previousOwnerDocument = this[PropertySymbol.ownerDocument];
+			const nodeIterators = previousOwnerDocument
+				? previousOwnerDocument[PropertySymbol.nodeIterators]
+				: null;
+
+			// Node iterators are registered with the document of their root, so they have to follow the root when it is moved to another document.
+			if (nodeIterators !== null && nodeIterators.size) {
+				for (const nodeIteratorRef of nodeIterators) {
+					const nodeIterator = nodeIteratorRef.deref();
+					if (!nodeIterator) {
+						nodeIterators.delete(nodeIteratorRef);
+					} else if (nodeIterator.root === (this[PropertySymbol.proxy] || this)) {
+						nodeIterators.delete(nodeIteratorRef);
+						(parentOwnerDocument[PropertySymbol.nodeIterators] ??= new Set()).add(
+							nodeIteratorRef
+						);
+					}
+				}
+			}
+
 			const newWindow = parent[PropertySymbol.window] || parent[PropertySymbol.defaultView];
 			this[PropertySymbol.ownerDocument] = parentOwnerDocument;
 			if (this[PropertySymbol.window] !== newWindow) {

@@ -105,6 +105,7 @@ export default class Document extends Node {
 	>;
 	public [PropertySymbol.selection]: Selection | null = null;
 	public declare [PropertySymbol.timeline]: DocumentTimeline;
+	public [PropertySymbol.nodeIterators]: Set<WeakRef<NodeIterator>> | null = null;
 	public declare cloneNode: (deep?: boolean) => Document;
 
 	// Events
@@ -2356,6 +2357,7 @@ export default class Document extends Node {
 			this[PropertySymbol.propertyEventListeners].clear();
 		}
 		this[PropertySymbol.selection] = null;
+		this[PropertySymbol.nodeIterators] = null;
 	}
 
 	/**
