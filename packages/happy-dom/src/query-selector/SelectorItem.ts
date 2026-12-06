@@ -693,8 +693,11 @@ export default class SelectorItem {
 				return priorityWeightForHas ? priorityWeightForHas : -1;
 			}
 			case 'focus':
-			case 'focus-visible':
-				return element[PropertySymbol.ownerDocument].activeElement === element ? 10 : -1;
+			case 'focus-visible': {
+				// Reads the focused element directly, as "document.activeElement" falls back to the body when nothing is focused.
+				const focused = element[PropertySymbol.ownerDocument][PropertySymbol.activeElement];
+				return focused === element && focused[PropertySymbol.isConnected] ? 10 : -1;
+			}
 			case 'focus-within': {
 				// Matches the focused element and its ancestors, including shadow hosts of a focused element in a shadow tree.
 				const focused = element[PropertySymbol.ownerDocument][PropertySymbol.activeElement];

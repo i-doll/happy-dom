@@ -1603,8 +1603,8 @@ describe('QuerySelector', () => {
 			const span = <HTMLElement>document.querySelector('span.class1');
 			const div = <HTMLElement>document.querySelector('div.class1');
 
-			expect(document.querySelectorAll(':focus')[0]).toBe(document.body);
-			expect(document.querySelectorAll(':focus-visible')[0]).toBe(document.body);
+			expect(document.querySelectorAll(':focus')[0]).toBe(undefined);
+			expect(document.querySelectorAll(':focus-visible')[0]).toBe(undefined);
 
 			span.focus();
 
@@ -2490,8 +2490,8 @@ describe('QuerySelector', () => {
 			const span = <HTMLElement>document.querySelector('span.class1');
 			const div = <HTMLElement>document.querySelector('div.class1');
 
-			expect(document.querySelector(':focus')).toBe(document.body);
-			expect(document.querySelector(':focus-visible')).toBe(document.body);
+			expect(document.querySelector(':focus')).toBe(null);
+			expect(document.querySelector(':focus-visible')).toBe(null);
 
 			span.focus();
 
