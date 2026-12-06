@@ -1435,7 +1435,8 @@ export default class Node extends EventTarget {
 					this[PropertySymbol.listenersMap] !== null &&
 					this[PropertySymbol.listenersMap].capturing.size > 0
 				) {
-					newWindow[PropertySymbol.hasCaptureListeners] = true;
+					const captureStateWindow = newWindow[PropertySymbol.window] || newWindow;
+					captureStateWindow[PropertySymbol.hasCaptureListeners] = true;
 				}
 			}
 			ownerDocChanged = true;

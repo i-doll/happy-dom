@@ -276,7 +276,8 @@ function callDispatchEventListeners(target: EventTarget, event: Event): void {
  */
 function goThroughDispatchEventPhases(self: EventTarget, event: Event): void {
 	const window = (<any>self)[PropertySymbol.window];
-	const hasCapture = !window || window[PropertySymbol.hasCaptureListeners];
+	const captureStateWindow = window ? window[PropertySymbol.window] || window : null;
+	const hasCapture = !captureStateWindow || captureStateWindow[PropertySymbol.hasCaptureListeners];
 	const needsPath = hasCapture || event[PropertySymbol.bubbles];
 	const defaultDispatchEvent = EventTarget.prototype.dispatchEvent;
 
@@ -484,7 +485,9 @@ export default class EventTarget {
 		const eventPhase = isCapturing ? 'capturing' : 'bubbling';
 
 		if (isCapturing && this[PropertySymbol.window]) {
-			this[PropertySymbol.window][PropertySymbol.hasCaptureListeners] = true;
+			const captureStateWindow =
+				this[PropertySymbol.window][PropertySymbol.window] || this[PropertySymbol.window];
+			captureStateWindow[PropertySymbol.hasCaptureListeners] = true;
 		}
 
 		const listenersObj = (this[PropertySymbol.listenersMap] ??= {
