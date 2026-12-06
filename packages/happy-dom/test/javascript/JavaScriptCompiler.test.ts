@@ -85,6 +85,27 @@ describe('JavaScriptCompiler', () => {
             `);
 		});
 
+		it('Handles dynamic import and RegExp after operators.', () => {
+			const code = `
+                const module = condition?import('./a.js'):null;
+                const module2 = !condition||import('./b.js');
+                const module3 = condition?/'/.test(value):import('./c.js');
+            `;
+			const compiler = new JavaScriptCompiler(window);
+			const result = compiler.compile('http://localhost:8080/js/app/main.js', code);
+			const evaluateScript = vi
+				.spyOn(<any>window, PropertySymbol.evaluateScript)
+				.mockImplementation(() => {});
+
+			result.execute({ dispatchError: () => {}, dynamicImport: vi.fn() });
+
+			expect(evaluateScript.mock.calls[0][0]).toBe(`
+                const module = condition?$happy_dom.dynamicImport('./a.js'):null;
+                const module2 = !condition||$happy_dom.dynamicImport('./b.js');
+                const module3 = condition?/'/.test(value):$happy_dom.dynamicImport('./c.js');
+            `);
+		});
+
 		it('Adds try and catch statement if settings.errorCapture is set to "tryAndCatch".', () => {
 			const window = new Window();
 
