@@ -1,55 +1,59 @@
 {
-	"name": "root",
-	"private": true,
-	"packageManager": "npm@10.9.2",
-	"workspaces": [
-		"packages/*",
-		"packages/@happy-dom/*",
-		"integration-test/*"
+	"name": "happy-dom",
+	"version": "21.0.4-idoll.1",
+	"license": "MIT",
+	"homepage": "https://github.com/capricorn86/happy-dom",
+	"repository": "https://github.com/capricorn86/happy-dom",
+	"author": "David Ortner",
+	"description": "Happy DOM is a JavaScript implementation of a web browser without its graphical user interface. It includes many web standards from WHATWG DOM and HTML.",
+	"main": "lib/index.js",
+	"type": "module",
+	"keywords": [
+		"jsdom",
+		"dom",
+		"browser",
+		"custom",
+		"elements",
+		"web",
+		"components",
+		"html",
+		"whatwg",
+		"w3c"
 	],
+	"publishConfig": {
+		"access": "public"
+	},
 	"scripts": {
-		"compile": "DO_NOT_TRACK=1 turbo run compile",
-		"watch": "DO_NOT_TRACK=1 turbo run watch --parallel",
-		"clean": "git clean -Xdfq",
-		"lint": "eslint --max-warnings 0 --cache --cache-location ./.turbo/eslint.turbo .",
-		"lint:fix": "eslint --max-warnings 0 --cache --cache-location ./.turbo/eslint.turbo --fix .",
-		"test": "DO_NOT_TRACK=1 turbo run test && turbo run test:circular-dependencies",
-		"test:watch": "DO_NOT_TRACK=1 turbo run test:watch --parallel",
-		"prepare": "husky"
+		"compile": "npm run compile:build-css-properties && npm run compile:build-public-suffix-list && tsc && npm run compile:build-version-file",
+		"compile:build-public-suffix-list": "node ./bin/build-public-suffix-list.cjs",
+		"compile:build-version-file": "node ./bin/build-version-file.cjs",
+		"compile:build-css-properties": "node ./bin/build-css-properties.cjs",
+		"watch": "tsc -w --preserveWatchOutput",
+		"test": "vitest run",
+		"test:ui": "vitest --ui",
+		"test:watch": "vitest",
+		"test:debug": "vitest run --inspect-brk --no-file-parallelism",
+		"test:circular-dependencies": "madge --circular --extensions js lib/index.js"
+	},
+	"dependencies": {
+		"@types/node": ">=20.0.0",
+		"@types/whatwg-mimetype": "^3.0.2",
+		"@types/ws": "^8.18.1",
+		"buffer-image-size": "^0.6.4",
+		"entities": "^7.0.1",
+		"whatwg-mimetype": "^3.0.0",
+		"ws": "^8.21.0"
 	},
 	"devDependencies": {
-		"@types/he": "^1.1.2",
-		"@types/node": ">=20.0.0",
-		"@typescript-eslint/eslint-plugin": "^8.60.1",
-		"@typescript-eslint/parser": "^8.60.1",
+		"@vitest/ui": "^4.0.16",
+		"@webref/css": "6.6.2",
 		"chalk": "^5.4.1",
-		"eslint": "^8.56.0",
-		"eslint-config-prettier": "^9.1.0",
-		"eslint-plugin-filenames": "^1.3.2",
-		"eslint-plugin-import": "^2.29.1",
-		"eslint-plugin-jsdoc": "^48.0.2",
-		"eslint-plugin-json": "^3.1.0",
-		"eslint-plugin-prettier": "^5.1.3",
-		"happy-conventional-commit": "^0.1.2",
-		"husky": "^9.0.6",
+		"madge": "^8.0.0",
 		"prettier": "3.3.3",
-		"semver": "^7.3.5",
-		"turbo": "^2.5.4",
 		"typescript": "^5.8.3",
-		"vitest": "4.1.8"
-	},
-	"happyLintChanged": {
-		"rules": [
-			{
-				"command": "eslint --max-warnings 0 --cache --cache-location ./.turbo/eslint.turbo --fix",
-				"regexp": "^[a-zA-Z0-9_].*\\.(cjs|mjs|js|jsx|ts|tsx|json)$"
-			}
-		]
+		"vitest": "^4.0.16"
 	},
 	"engines": {
 		"node": ">=20.0.0"
-	},
-	"allowScripts": {
-		"canvas@3.2.3": true
 	}
 }
