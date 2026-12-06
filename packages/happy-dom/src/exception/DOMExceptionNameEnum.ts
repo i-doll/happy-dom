@@ -19,6 +19,7 @@ enum DOMExceptionNameEnum {
 	uriMismatchError = 'URIMismatchError',
 	inUseAttributeError = 'InUseAttributeError',
 	namespaceError = 'NamespaceError',
-	noModificationAllowedError = 'NoModificationAllowedError'
+	noModificationAllowedError = 'NoModificationAllowedError',
+	dataCloneError = 'DataCloneError'
 }
 export default DOMExceptionNameEnum;

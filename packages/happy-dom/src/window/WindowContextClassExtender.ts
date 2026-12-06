@@ -37,6 +37,7 @@ import MediaStreamTrackImplementation from '../nodes/html-media-element/MediaStr
 import CanvasCaptureMediaStreamTrackImplementation from '../nodes/html-canvas-element/CanvasCaptureMediaStreamTrack.js';
 import URLImplementation from '../url/URL.js';
 import WebSocketImplementation from '../web-socket/WebSocket.js';
+import BroadcastChannelImplementation from '../broadcast-channel/BroadcastChannel.js';
 import ImageDataImplementation from '../canvas/ImageData.js';
 import OffscreenCanvasImplementation from '../canvas/OffscreenCanvas.js';
 import DOMMatrixReadOnlyImplementation from '../dom/dom-matrix/DOMMatrixReadOnly.js';
@@ -327,6 +328,14 @@ const CLASS_FACTORIES: Array<[string, (window: BrowserWindow) => any]> = [
 			class WebSocket extends WebSocketImplementation {}
 			WebSocket.prototype[PropertySymbol.window] = window;
 			return WebSocket;
+		}
+	],
+	[
+		'BroadcastChannel',
+		(window) => {
+			class BroadcastChannel extends BroadcastChannelImplementation {}
+			BroadcastChannel.prototype[PropertySymbol.window] = window;
+			return BroadcastChannel;
 		}
 	],
 	[
