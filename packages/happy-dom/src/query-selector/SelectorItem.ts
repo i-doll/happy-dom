@@ -11,6 +11,7 @@ import NodeTypeEnum from '../nodes/node/NodeTypeEnum.js';
 import NamespaceURI from '../config/NamespaceURI.js';
 import type ShadowRoot from '../nodes/shadow-root/ShadowRoot.js';
 import type Text from '../nodes/text/Text.js';
+import type Node from '../nodes/node/Node.js';
 import type { TGlobalMatchFunction } from './TGlobalMatchFunction.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
@@ -673,6 +674,21 @@ export default class SelectorItem {
 			case 'focus':
 			case 'focus-visible':
 				return element[PropertySymbol.ownerDocument].activeElement === element ? 10 : -1;
+			case 'focus-within': {
+				// Matches the focused element and its ancestors, including shadow hosts of a focused element in a shadow tree.
+				const focused = element[PropertySymbol.ownerDocument][PropertySymbol.activeElement];
+				if (!focused || !focused[PropertySymbol.isConnected]) {
+					return -1;
+				}
+				let node: Node | null = focused;
+				while (node) {
+					if (node === element) {
+						return 10;
+					}
+					node = node[PropertySymbol.parentNode] || (<ShadowRoot>node)[PropertySymbol.host] || null;
+				}
+				return -1;
+			}
 			case 'popover-open':
 				return (<HTMLElement>element)[PropertySymbol.popoverOpen] ? 10 : -1;
 			case 'scope':
