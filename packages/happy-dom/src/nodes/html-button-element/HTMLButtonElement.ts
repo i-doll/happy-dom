@@ -1,6 +1,5 @@
 import Event from '../../event/Event.js';
 import * as PropertySymbol from '../../PropertySymbol.js';
-import EventPhaseEnum from '../../event/EventPhaseEnum.js';
 import ValidityState from '../../validity-state/ValidityState.js';
 import HTMLElement from '../html-element/HTMLElement.js';
 import HTMLFormControlElementUtility from '../html-element/HTMLFormControlElementUtility.js';
@@ -8,7 +7,6 @@ import type HTMLFormElement from '../html-form-element/HTMLFormElement.js';
 import HTMLLabelElementUtility from '../html-label-element/HTMLLabelElementUtility.js';
 import type HTMLLabelElement from '../html-label-element/HTMLLabelElement.js';
 import { URL } from 'url';
-import MouseEvent from '../../event/events/MouseEvent.js';
 import type NodeList from '../node/NodeList.js';
 import HTMLElementUtility from '../html-element/HTMLElementUtility.js';
 
@@ -370,15 +368,16 @@ export default class HTMLButtonElement extends HTMLElement {
 	}
 
 	/**
-	 * @override
+	 * Runs the activation behavior after a "click" event has been dispatched to the button or one of its descendants.
+	 *
+	 * A disabled button has no activation behavior, but its event listeners are still called.
+	 *
+	 * @see https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
 	 */
-	public override dispatchEvent(event: Event): boolean {
-		const isInitialClick =
-			event[PropertySymbol.eventPhase] === EventPhaseEnum.none &&
-			event[PropertySymbol.type] === 'click' &&
-			(event.constructor === MouseEvent || event instanceof MouseEvent);
-
-		const returnValue = super.dispatchEvent(event);
+	public override [PropertySymbol.activationBehavior](): void {
+		if (this.disabled) {
+			return;
+		}
 
 		const attrs = this[PropertySymbol.attributesMap];
 		const hasFormAttr =
@@ -386,31 +385,25 @@ export default class HTMLButtonElement extends HTMLElement {
 			(attrs[PropertySymbol.attrHasNamespaced]
 				? attrs.getNamedItem('form') !== null
 				: (attrs[PropertySymbol.attrItems]?.has('form') ?? false));
+		const type = this.type;
+		const form = this[PropertySymbol.formNode] || hasFormAttr ? this.form : null;
 
-		// A disabled button has no activation behavior, but its event listeners are still called.
-		// @see https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
-		if (isInitialClick && !event[PropertySymbol.defaultPrevented] && !this.disabled) {
-			const type = this.type;
-			const form = this[PropertySymbol.formNode] || hasFormAttr ? this.form : null;
-			if (form && (type === 'submit' || type === 'reset')) {
-				if (type === 'submit' && this[PropertySymbol.isConnected]) {
-					form.requestSubmit(this);
-				} else if (type === 'reset') {
-					form.reset();
-				}
-			}
-
-			// A submit button with a form owner has no popover target element.
-			// @see https://html.spec.whatwg.org/multipage/popover.html#popover-target-element
-			if (!form || type !== 'submit') {
-				const popover = this.popoverTargetElement;
-				if (popover) {
-					HTMLElementUtility.handlePopoverTargetAction(popover, this.popoverTargetAction, this);
-				}
+		if (form && (type === 'submit' || type === 'reset')) {
+			if (type === 'submit' && this[PropertySymbol.isConnected]) {
+				form.requestSubmit(this);
+			} else if (type === 'reset') {
+				form.reset();
 			}
 		}
 
-		return returnValue;
+		// A submit button with a form owner has no popover target element.
+		// @see https://html.spec.whatwg.org/multipage/popover.html#popover-target-element
+		if (!form || type !== 'submit') {
+			const popover = this.popoverTargetElement;
+			if (popover) {
+				HTMLElementUtility.handlePopoverTargetAction(popover, this.popoverTargetAction, this);
+			}
+		}
 	}
 }
 
