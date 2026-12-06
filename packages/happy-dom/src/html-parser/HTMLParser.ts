@@ -465,8 +465,8 @@ export default class HTMLParser {
 				continue;
 			}
 
-			if (!isTagNameEnd(c1)) {
-				// Start tag: <tagName ...>
+			if ((c1 >= 97 && c1 <= 122) || (c1 >= 65 && c1 <= 90)) {
+				// Start tag: <tagName ...> (a tag name must start with an ASCII letter)
 				if (lt > textStart) {
 					this.parsePlainText(html.slice(textStart, lt));
 				}
@@ -523,7 +523,7 @@ export default class HTMLParser {
 				continue;
 			}
 
-			// '<' followed by whitespace / '>' / etc.: plain text
+			// '<' followed by a non-letter (e.g. whitespace, '>' or a digit): plain text
 			pos = lt + 1;
 		}
 
