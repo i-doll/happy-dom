@@ -10,7 +10,7 @@ jobs:
         node-version: [20, 22, 24]
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -22,10 +22,10 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
 
       - name: Cache turbo
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         id: cache-turbo
         with:
           path: .turbo
@@ -35,7 +35,7 @@ jobs:
 
       - name: Restore turbo cache from master
         if: steps.cache-turbo.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v3
+        uses: actions/cache/restore@v5
         with:
           path: .turbo
           key: turbo-master
