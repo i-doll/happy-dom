@@ -8,6 +8,21 @@ import CSSComputedStyle from './computed-style/CSSComputedStyle.js';
 import type ICSSStyleDeclaration from './ICSSStyleDeclaration.js';
 import CSSPropertyList from './CSSPropertyList.js';
 
+/**
+ * Returns whether a property is an expando, meaning not a CSS property or an index, so it is kept as a plain property.
+ *
+ * @param property Property.
+ * @returns True if expando.
+ */
+function isExpando(property: string | symbol): boolean {
+	return (
+		typeof property === 'symbol' ||
+		(!CSSPropertyList.kebabCase[<'color'>property] &&
+			!CSSPropertyList.camelCase[<'color'>property] &&
+			isNaN(Number(property)))
+	);
+}
+
 const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 	get(target, property) {
 		if (typeof property === 'symbol' || property in target) {
@@ -38,6 +53,9 @@ const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 		if (kebab) {
 			target.setProperty(kebab, newValue);
 			return true;
+		}
+		if (isExpando(property)) {
+			(<any>target)[property] = newValue;
 		}
 		return true;
 	},
@@ -72,7 +90,7 @@ const CSS_STYLE_DECLARATION_PROXY_HANDLER: ProxyHandler<CSSStyleDeclaration> = {
 		return false;
 	},
 	defineProperty(target, property, descriptor): boolean {
-		if (property in target) {
+		if (property in target || isExpando(property)) {
 			Object.defineProperty(target, property, descriptor);
 			return true;
 		}
