@@ -10,6 +10,7 @@ import type DocumentFragment from '../nodes/document-fragment/DocumentFragment.j
 import NodeTypeEnum from '../nodes/node/NodeTypeEnum.js';
 import NamespaceURI from '../config/NamespaceURI.js';
 import type ShadowRoot from '../nodes/shadow-root/ShadowRoot.js';
+import type Text from '../nodes/text/Text.js';
 import type { TGlobalMatchFunction } from './TGlobalMatchFunction.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
@@ -484,8 +485,23 @@ export default class SelectorItem {
 				const isValid = (<HTMLInputElement>element).validity.valid;
 				return (pseudo.name === 'invalid' ? !isValid : isValid) ? 10 : -1;
 			}
-			case 'empty':
-				return !element[PropertySymbol.elementArray].length ? 10 : -1;
+			case 'empty': {
+				if (element[PropertySymbol.elementArray].length) {
+					return -1;
+				}
+				// Comments and empty text nodes don't count; any other text (whitespace included) does.
+				const childNodes = element[PropertySymbol.nodeArray];
+				for (let i = 0, max = childNodes.length; i < max; i++) {
+					const child = childNodes[i];
+					if (
+						child[PropertySymbol.nodeType] === NodeTypeEnum.textNode &&
+						(<Text>child)[PropertySymbol.data]
+					) {
+						return -1;
+					}
+				}
+				return 10;
+			}
 			case 'root': {
 				const root = this.getRootElement(scope);
 				return root && element === root ? 10 : -1;
