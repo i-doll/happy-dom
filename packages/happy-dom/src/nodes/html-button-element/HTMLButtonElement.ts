@@ -373,18 +373,6 @@ export default class HTMLButtonElement extends HTMLElement {
 			event[PropertySymbol.type] === 'click' &&
 			(event.constructor === MouseEvent || event instanceof MouseEvent);
 
-		if (isInitialClick) {
-			const attrs = this[PropertySymbol.attributesMap];
-			if (attrs !== null) {
-				const isDisabled = attrs[PropertySymbol.attrHasNamespaced]
-					? this.disabled
-					: (attrs[PropertySymbol.attrItems]?.has('disabled') ?? false);
-				if (isDisabled) {
-					return false;
-				}
-			}
-		}
-
 		const returnValue = super.dispatchEvent(event);
 
 		const attrs = this[PropertySymbol.attributesMap];
@@ -394,10 +382,13 @@ export default class HTMLButtonElement extends HTMLElement {
 				? attrs.getNamedItem('form') !== null
 				: (attrs[PropertySymbol.attrItems]?.has('form') ?? false));
 
+		// A disabled button has no activation behavior, but its event listeners are still called.
+		// @see https://html.spec.whatwg.org/multipage/form-elements.html#the-button-element
 		if (
 			isInitialClick &&
 			!event[PropertySymbol.defaultPrevented] &&
-			(this[PropertySymbol.formNode] || hasFormAttr)
+			(this[PropertySymbol.formNode] || hasFormAttr) &&
+			!this.disabled
 		) {
 			const type = this.type;
 			if (type === 'submit' || type === 'reset') {
