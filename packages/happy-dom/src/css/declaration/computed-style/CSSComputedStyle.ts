@@ -754,6 +754,8 @@ export default class CSSComputedStyle {
 						}
 					}
 
+					propertyManager.applyOverflowComputedValues();
+
 					const cachedResult = {
 						result: propertyManager,
 						inherited: isLast ? undefined : dstInherited,
@@ -1166,6 +1168,8 @@ export default class CSSComputedStyle {
 					}
 				}
 
+				propertyManager.applyOverflowComputedValues();
+
 				const cachedResult = {
 					result: propertyManager,
 					cssVariables: hasVariables ? Object.assign({}, cssVariables) : null
@@ -1192,6 +1196,7 @@ export default class CSSComputedStyle {
 			}
 		}
 
+		propertyManager.applyOverflowComputedValues();
 		return propertyManager;
 	}
 

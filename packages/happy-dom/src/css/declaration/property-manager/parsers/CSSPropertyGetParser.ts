@@ -482,6 +482,33 @@ export default class CSSPropertyGetParser {
 	}
 
 	/**
+	 * Returns overflow.
+	 *
+	 * @param properties Properties.
+	 * @returns Property value
+	 */
+	public static getOverflow(properties: {
+		[k: string]: ICSSPropertyValue;
+	}): ICSSPropertyValue | null {
+		const x = properties['overflow-x'];
+		const y = properties['overflow-y'];
+
+		if (!x?.value || !y?.value || x.important !== y.important) {
+			return null;
+		}
+
+		if (x.value === y.value) {
+			return { important: x.important, value: x.value };
+		}
+
+		if (CSSValueFormatter.getGlobal(x.value) || CSSValueFormatter.getGlobal(y.value)) {
+			return null;
+		}
+
+		return { important: x.important, value: `${x.value} ${y.value}` };
+	}
+
+	/**
 	 * Returns flex.
 	 *
 	 * @param properties Properties.
