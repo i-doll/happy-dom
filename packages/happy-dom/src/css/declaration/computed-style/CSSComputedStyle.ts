@@ -12,6 +12,7 @@ import type CSSMediaRule from '../../rules/CSSMediaRule.js';
 import type CSSRule from '../../CSSRule.js';
 import type CSSStyleRule from '../../rules/CSSStyleRule.js';
 import CSSComputedStyleElementDefault from './config/CSSComputedStyleElementDefault.js';
+import CSSComputedStyleUserAgent from './config/CSSComputedStyleUserAgent.js';
 import CSSComputedStyleInheritedProperties from './config/CSSComputedStyleInheritedProperties.js';
 import CSSComputedStyleMeasurementProperties from './config/CSSComputedStyleMeasurementProperties.js';
 import CSSTextParser from '../utilities/CSSTextParser.js';
@@ -188,6 +189,30 @@ function getInheritValue(
 	const parentPropertyManager = new CSSPropertyManager();
 	parentPropertyManager.properties = parentInherited;
 	return parentPropertyManager.get(name)?.value || null;
+}
+
+/**
+ * Adds the declarations of the user agent rules that match an element.
+ *
+ * @param element Element.
+ * @param parsedChunks Parsed declarations to add to.
+ * @param important "true" to add the rules with important declarations, "false" to add the others.
+ */
+function addUserAgentDeclarations(
+	element: Element,
+	parsedChunks: IParsedDeclarations[],
+	important: boolean
+): void {
+	for (let i = 0, max = CSSComputedStyleUserAgent.length; i < max; i++) {
+		const rule = CSSComputedStyleUserAgent[i];
+		if (
+			rule.important === important &&
+			element.hasAttribute(rule.attribute) &&
+			QuerySelector.matches(element, rule.selector, { ignoreErrors: true })
+		) {
+			parsedChunks.push(getParsedDefaultCSS(rule.cssText));
+		}
+	}
 }
 
 /**
@@ -560,6 +585,8 @@ export default class CSSComputedStyle {
 						}
 					}
 
+					addUserAgentDeclarations(el, parsedChunks, false);
+
 					for (let r = 0, rMax = matchedRules.length; r < rMax; r++) {
 						const m = matchedRules[r];
 						if (m.rule) {
@@ -585,6 +612,8 @@ export default class CSSComputedStyle {
 					if (elementStyleAttribute) {
 						parsedChunks.push(buildParsedDeclarations(elementStyleAttribute));
 					}
+
+					addUserAgentDeclarations(el, parsedChunks, true);
 
 					const declaredVariables = computeDeclaredVariables(parsedChunks, cssVariables);
 					if (declaredVariables !== null) {
@@ -983,6 +1012,8 @@ export default class CSSComputedStyle {
 					}
 				}
 
+				addUserAgentDeclarations(el, parsedChunks, false);
+
 				// 2. Matched stylesheet rules (already pre-parsed & cached per CSSStyleRule)
 				for (let r = 0, rMax = matchedRules.length; r < rMax; r++) {
 					const m = matchedRules[r];
@@ -1010,6 +1041,8 @@ export default class CSSComputedStyle {
 				if (elementStyleAttribute) {
 					parsedChunks.push(buildParsedDeclarations(elementStyleAttribute));
 				}
+
+				addUserAgentDeclarations(el, parsedChunks, true);
 
 				// Pass 1: Collect CSS variables across all chunks (matching original full-text variable scope)
 				for (let c = 0, cMax = parsedChunks.length; c < cMax; c++) {

@@ -14,6 +14,7 @@ import type Text from '../nodes/text/Text.js';
 import type { TGlobalMatchFunction } from './TGlobalMatchFunction.js';
 import DOMExceptionNameEnum from '../exception/DOMExceptionNameEnum.js';
 import HTMLElementUtility from '../nodes/html-element/HTMLElementUtility.js';
+import type HTMLElement from '../nodes/html-element/HTMLElement.js';
 
 const SIBLING_INDEX_CACHE = new WeakMap<
 	Element[],
@@ -672,6 +673,8 @@ export default class SelectorItem {
 			case 'focus':
 			case 'focus-visible':
 				return element[PropertySymbol.ownerDocument].activeElement === element ? 10 : -1;
+			case 'popover-open':
+				return (<HTMLElement>element)[PropertySymbol.popoverOpen] ? 10 : -1;
 			case 'scope':
 				return scope && scope === element ? 10 : -1;
 			default:

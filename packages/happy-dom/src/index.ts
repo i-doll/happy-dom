@@ -75,6 +75,7 @@ import PopStateEvent from './event/events/PopStateEvent.js';
 import ProgressEvent from './event/events/ProgressEvent.js';
 import PromiseRejectionEvent from './event/events/PromiseRejectionEvent.js';
 import SubmitEvent from './event/events/SubmitEvent.js';
+import ToggleEvent from './event/events/ToggleEvent.js';
 import TouchEvent from './event/events/TouchEvent.js';
 import WheelEvent from './event/events/WheelEvent.js';
 import DOMException from './exception/DOMException.js';
@@ -247,6 +248,7 @@ import type IPageTransitionEventInit from './event/events/IPageTransitionEventIn
 import type IProgressEventInit from './event/events/IProgressEventInit.js';
 import type IPromiseRejectionEventInit from './event/events/IPromiseRejectionEventInit.js';
 import type ISubmitEventInit from './event/events/ISubmitEventInit.js';
+import type IToggleEventInit from './event/events/IToggleEventInit.js';
 import type ITouchEventInit from './event/events/ITouchEventInit.js';
 import type IWheelEventInit from './event/events/IWheelEventInit.js';
 import type IFetchInterceptor from './fetch/types/IFetchInterceptor.js';
@@ -289,6 +291,7 @@ export type {
 	IPromiseRejectionEventInit,
 	ISubmitEventInit,
 	ISyncResponse,
+	IToggleEventInit,
 	ITouchEventInit,
 	ITouchInit,
 	IUIEventInit,
@@ -492,6 +495,7 @@ export {
 	TextTrackCue,
 	TextTrackCueList,
 	TextTrackList,
+	ToggleEvent,
 	Touch,
 	TouchEvent,
 	TreeWalker,

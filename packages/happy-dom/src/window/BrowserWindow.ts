@@ -342,6 +342,7 @@ import ImageBitmap from '../canvas/ImageBitmap.js';
 import type ImageData from '../canvas/ImageData.js';
 import type OffscreenCanvas from '../canvas/OffscreenCanvas.js';
 import type SelectorItem from '../query-selector/SelectorItem.js';
+import ToggleEvent from '../event/events/ToggleEvent.js';
 
 const TIMER = {
 	setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -599,6 +600,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 	public declare readonly HashChangeEvent: typeof HashChangeEvent;
 	public declare readonly ClipboardEvent: typeof ClipboardEvent;
 	public declare readonly CookieChangeEvent: typeof CookieChangeEvent;
+	public declare readonly ToggleEvent: typeof ToggleEvent;
 	public declare readonly TouchEvent: typeof TouchEvent;
 	public declare readonly PopStateEvent: typeof PopStateEvent;
 	public declare readonly Touch: typeof Touch;
@@ -3423,6 +3425,7 @@ export default class BrowserWindow extends EventTarget implements INodeJSGlobal 
 		CookieChangeEvent,
 		TouchEvent,
 		PopStateEvent,
+		ToggleEvent,
 		Touch,
 		AudioProcessingEvent: Event,
 		BeforeInputEvent: Event,
