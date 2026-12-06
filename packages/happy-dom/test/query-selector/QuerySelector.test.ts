@@ -1204,6 +1204,30 @@ describe('QuerySelector', () => {
 			expect(container.querySelectorAll(':disabled').length).toBe(0);
 		});
 
+		it('Matches ":disabled" and ":enabled" for form-associated custom elements.', () => {
+			window.customElements.define(
+				'form-associated-element',
+				class extends window.HTMLElement {
+					public static formAssociated = true;
+				}
+			);
+			window.customElements.define('plain-element', class extends window.HTMLElement {});
+			const container = document.createElement('div');
+			container.innerHTML = `
+				<form-associated-element id="a" disabled></form-associated-element>
+				<fieldset disabled><form-associated-element id="b"></form-associated-element></fieldset>
+				<form-associated-element id="c"></form-associated-element>
+				<plain-element id="d" disabled></plain-element>
+			`;
+
+			expect(
+				Array.from(container.querySelectorAll('[id]:disabled')).map((element) => element.id)
+			).toEqual(['a', 'b']);
+			expect(
+				Array.from(container.querySelectorAll('[id]:enabled')).map((element) => element.id)
+			).toEqual(['c']);
+		});
+
 		it('Returns all elements matching the ":required" pseudo-class.', () => {
 			const container = document.createElement('div');
 			container.innerHTML = `

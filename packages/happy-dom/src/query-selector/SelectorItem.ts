@@ -145,7 +145,8 @@ export function hasClassToken(classValue: string, token: string): boolean {
 function canBeDisabled(element: Element): boolean {
 	return (
 		element[PropertySymbol.namespaceURI] === NamespaceURI.html &&
-		CAN_BE_DISABLED_TAG_NAMES.has(element[PropertySymbol.tagName]!)
+		(CAN_BE_DISABLED_TAG_NAMES.has(element[PropertySymbol.tagName]!) ||
+			!!(<HTMLElement>element)[PropertySymbol.formAssociated])
 	);
 }
 
@@ -174,7 +175,10 @@ function isDisabledElement(element: Element): boolean {
 			parent.hasAttribute('disabled')
 		);
 	}
-	if (FIELDSET_INHERITING_TAG_NAMES.has(tagName)) {
+	if (
+		FIELDSET_INHERITING_TAG_NAMES.has(tagName) ||
+		(<HTMLElement>element)[PropertySymbol.formAssociated]
+	) {
 		return HTMLElementUtility.isEffectivelyDisabled(element);
 	}
 	return element.hasAttribute('disabled');
