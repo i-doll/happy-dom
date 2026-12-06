@@ -14,6 +14,7 @@ import type CSSStyleRule from '../../rules/CSSStyleRule.js';
 import CSSComputedStyleElementDefault from './config/CSSComputedStyleElementDefault.js';
 import CSSComputedStyleUserAgent from './config/CSSComputedStyleUserAgent.js';
 import CSSComputedStyleInheritedProperties from './config/CSSComputedStyleInheritedProperties.js';
+import CSSComputedStyleInitialValues from './config/CSSComputedStyleInitialValues.js';
 import CSSComputedStyleMeasurementProperties from './config/CSSComputedStyleMeasurementProperties.js';
 import CSSTextParser from '../utilities/CSSTextParser.js';
 import QuerySelector from '../../../query-selector/QuerySelector.js';
@@ -286,12 +287,54 @@ function computeDeclaredVariables(
 	const computed: { [k: string]: string } = {};
 	for (const name in declared) {
 		const value = declared[name];
-		computed[name] =
-			value.indexOf('var(') !== -1
-				? CSSVariableFormatter.resolveVariables(value, scope, name)
-				: value;
+		if (value.indexOf('var(') !== -1) {
+			computed[name] = CSSVariableFormatter.resolveVariables(value, scope, name);
+			continue;
+		}
+		// An empty value is the guaranteed-invalid value, which makes var() use its fallback.
+		switch (getCSSWideKeyword(value)) {
+			case 'initial':
+				computed[name] = '';
+				break;
+			case 'inherit':
+			case 'unset':
+			case 'revert':
+			case 'revert-layer':
+				// Custom properties are inherited, and no user agent, user or layered style sets them.
+				computed[name] = (inherited && inherited[name]) || '';
+				break;
+			default:
+				computed[name] = value;
+		}
 	}
 	return computed;
+}
+
+/**
+ * Returns the CSS-wide keyword a value consists of, which may be surrounded by comments.
+ *
+ * @param value Value.
+ * @returns Keyword in lower case, or null if the value is not a CSS-wide keyword.
+ */
+function getCSSWideKeyword(value: string): string | null {
+	// Cheap rejection: the shortest keyword is "unset" and a keyword starts with "i", "u", "r" or a comment.
+	const first = value.charCodeAt(0) | 0x20;
+	if (value.length < 5 || (first !== 105 && first !== 117 && first !== 114 && first !== 47)) {
+		return null;
+	}
+	const keyword = (value.indexOf('/*') !== -1 ? value.replace(/\/\*[\s\S]*?\*\//g, ' ') : value)
+		.trim()
+		.toLowerCase();
+	switch (keyword) {
+		case 'initial':
+		case 'inherit':
+		case 'unset':
+		case 'revert':
+		case 'revert-layer':
+			return keyword;
+		default:
+			return null;
+	}
 }
 
 /**
@@ -408,6 +451,49 @@ export default class CSSComputedStyle {
 		} finally {
 			inst.element = prevElement;
 		}
+	}
+
+	/**
+	 * Returns the computed value of a property that the computed property manager of an element has no value for.
+	 *
+	 * A custom property has the value it inherits from the closest ancestor that sets it.
+	 * Other properties have their initial value when it is listed in "CSSComputedStyleInitialValues".
+	 *
+	 * @param element Element.
+	 * @param propertyManager Computed property manager of the element.
+	 * @param name Property name in kebab case.
+	 * @returns Property value.
+	 */
+	public static getUnsetPropertyValue(
+		element: Element,
+		propertyManager: CSSPropertyManager,
+		name: string
+	): string {
+		if (typeof name !== 'string' || !element[PropertySymbol.isConnected]) {
+			return '';
+		}
+
+		if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+			// The computed custom properties of the element, including the inherited ones.
+			return element[PropertySymbol.computedStyleCache]?.cssVariables?.[name] || '';
+		}
+
+		const initialValue = CSSComputedStyleInitialValues[name];
+		const properties = propertyManager.properties;
+
+		// The type check ignores names that the config inherits from Object.prototype (e.g. "constructor").
+		if (typeof initialValue?.value !== 'string' || properties['all']) {
+			return '';
+		}
+
+		// The value of the property is unknown when another property that sets it is declared.
+		for (const dependency of initialValue.dependsOn) {
+			if (properties[dependency]) {
+				return '';
+			}
+		}
+
+		return initialValue.value;
 	}
 
 	/**

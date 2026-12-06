@@ -351,10 +351,18 @@ export default class CSSStyleDeclaration {
 	public getPropertyValue(name: string): string {
 		const pm = this[PropertySymbol.getPropertyManager]();
 		const direct = pm.properties[name];
-		if (direct !== undefined) {
+		if (direct?.value) {
 			return direct.value;
 		}
-		return pm.get(name)?.value || '';
+		const value = pm.get(name)?.value;
+		if (value) {
+			return value;
+		}
+		const element = this[PropertySymbol.element];
+		if (element && this[PropertySymbol.computed]) {
+			return CSSComputedStyle.getUnsetPropertyValue(element, pm, name);
+		}
+		return '';
 	}
 
 	/**
