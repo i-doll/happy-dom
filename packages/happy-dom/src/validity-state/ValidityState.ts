@@ -96,12 +96,15 @@ export default class ValidityState {
 	 * @returns "true" if valid.
 	 */
 	public get rangeOverflow(): boolean {
+		const maxAttribute = this.element.getAttribute('max');
+		// An empty or unparseable "max" attribute is ignored, although Number('') is 0.
 		return (
 			this.element[PropertySymbol.localName] === 'input' &&
-			this.element.hasAttribute('max') &&
+			maxAttribute !== null &&
+			FLOATING_POINT_NUMBER_REGEXP.test(maxAttribute) &&
 			(this.element.type === 'number' || this.element.type === 'range') &&
 			(<HTMLInputElement>this.element).value.length > 0 &&
-			Number((<HTMLInputElement>this.element).value) > Number(this.element.getAttribute('max'))
+			Number((<HTMLInputElement>this.element).value) > Number(maxAttribute)
 		);
 	}
 
@@ -111,12 +114,15 @@ export default class ValidityState {
 	 * @returns "true" if valid.
 	 */
 	public get rangeUnderflow(): boolean {
+		const minAttribute = this.element.getAttribute('min');
+		// An empty or unparseable "min" attribute is ignored, although Number('') is 0.
 		return (
 			this.element[PropertySymbol.localName] === 'input' &&
-			this.element.hasAttribute('min') &&
+			minAttribute !== null &&
+			FLOATING_POINT_NUMBER_REGEXP.test(minAttribute) &&
 			(this.element.type === 'number' || this.element.type === 'range') &&
 			(<HTMLInputElement>this.element).value.length > 0 &&
-			Number((<HTMLInputElement>this.element).value) < Number(this.element.getAttribute('min'))
+			Number((<HTMLInputElement>this.element).value) < Number(minAttribute)
 		);
 	}
 
