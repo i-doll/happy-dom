@@ -453,3 +453,4 @@ export const attrHasNamespaced = Symbol('attrHasNamespaced');
 export const getAttributeValue = Symbol('getAttributeValue');
 export const computedStyleCache = Symbol('computedStyleCache');
 export const attributesMap = Symbol('attributesMap');
+export const skipStatusValidation = Symbol('skipStatusValidation');
